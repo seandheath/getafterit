@@ -25,7 +25,7 @@ data class RunSummary(
 )
 
 // Recorded runs' elevation is barometric (see PebbleListenerService).
-private const val CLIMB_STEP_M = 3.0
+internal const val CLIMB_STEP_M = 3.0
 
 /** Totals for [track], worked out from its points. */
 fun summarize(file: String, track: Track): RunSummary {
@@ -69,6 +69,14 @@ object RunLibrary {
         val runs = dir.listFiles { f -> f.extension == "gpx" }!!.map { indexed[it.name] ?: summarizeFile(it) }
         if (runs.map { it.file }.toSet() != indexed.keys) writeIndex(dir, runs)
         return runs.sortedByDescending { it.startMs }
+    }
+
+    /** Retitles the activity saved as [file], in the GPX and the index. */
+    @Synchronized fun rename(context: Context, file: String, title: String) {
+        val gpx = File(dir(context), file)
+        val name = Regex.escapeReplacement("<trk><name>${RunRecorder.escape(title)}</name>")
+        gpx.writeText(gpx.readText().replaceFirst(Regex("<trk><name>.*?</name>"), name))
+        writeIndex(dir(context), all(context).map { if (it.file == file) it.copy(title = title) else it })
     }
 
     /** Removes the activity saved as [file]; the index drops it on the next [all]. */

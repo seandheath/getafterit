@@ -1,0 +1,59 @@
+package org.luckyobserver.getafterit.metrics
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class ActivityDetailTest {
+
+    // About 1.11 m of latitude per 1e-5 degree.
+    private fun point(s: Int, northM: Double, speed: Double? = 3.0, ele: Double? = null, hr: Int? = null) =
+        TrackPoint(s * 1000L, 44.0 + northM / 111_195.0, -70.0, speed, ele, hr)
+
+    private fun track(vararg segments: List<TrackPoint>) = Track("t", "running", segments.toList())
+
+    @Test fun splitsAddUpToTheTotals() {
+        // 3 m/s for 1000 s: 3 km, so three 1 km splits of about 333 s each.
+        val t = track((0..1000).map { point(it, it * 3.0) })
+        val d = analyze(t, 1000.0, 190)
+        assertEquals(3, d.splits.size)
+        assertEquals(d.samples.last().distM, d.splits.sumOf { it.distM }, 1e-6)
+        for (split in d.splits.take(2)) assertEquals(333_000.0, split.movingMs.toDouble(), 3_000.0)
+    }
+
+    @Test fun shortLastSplitIsKept() {
+        val d = analyze(track((0..500).map { point(it, it * 3.0) }), 1000.0, 190)
+        assertEquals(2, d.splits.size)
+        assertEquals(500.0, d.splits.last().distM, 10.0)
+    }
+
+    @Test fun paceIsOverTheLastMinute() {
+        // 3 m/s is 333 sec/km.
+        val d = analyze(track((0..200).map { point(it, it * 3.0) }), 1000.0, 190)
+        assertEquals(333.0, d.samples.last().paceSKm!!.toDouble(), 5.0)
+        assertNull(d.samples.first().paceSKm)
+    }
+
+    @Test fun heartRateZonesShareTheTime() {
+        // 100 s at 120 bpm (63% of 190: zone 2), then 100 s at 175 (92%: zone 5).
+        val d = analyze(track((0..200).map { point(it, it * 3.0, hr = if (it <= 100) 120 else 175) }), 1000.0, 190)
+        assertEquals(100_000L, d.zoneMs[1])
+        assertEquals(100_000L, d.zoneMs[4])
+    }
+
+    @Test fun pausesComeFromSegments() {
+        val d = analyze(track((0..10).map { point(it, it * 3.0) }, (70..80).map { point(it, it * 3.0) }), 1000.0, 190)
+        assertEquals(1, d.pauses.size)
+        assertEquals(60_000L, d.pauses.single().durationMs)
+    }
+
+    @Test fun climbsNeedThirtyMetresAndEndOnADrop() {
+        // Up 50 m over 500 s, down 20 m, a 5 m bump, then flat.
+        val ele = (0..500).map { 100.0 + it / 10.0 } + (1..200).map { 150.0 - it / 10.0 } +
+            (1..50).map { 130.0 + it / 10.0 } + List(100) { 135.0 }
+        val d = analyze(track(ele.mapIndexed { i, e -> point(i, i * 3.0, ele = e) }), 1000.0, 190)
+        assertEquals(1, d.climbs.size)
+        assertEquals(50.0, d.climbs.single().gainM, 0.5)
+        assertEquals(360.0, d.climbs.single().verticalSpeed, 5.0)  // 50 m in 500 s
+    }
+}

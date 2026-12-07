@@ -65,7 +65,13 @@ import org.luckyobserver.getafterit.course.parseGpx
 import org.luckyobserver.getafterit.hr.StrapStore
 import org.luckyobserver.getafterit.ui.StrapState
 import org.luckyobserver.getafterit.map.OfflineMap
+import org.luckyobserver.getafterit.metrics.ActivityDetail
 import org.luckyobserver.getafterit.metrics.RunLibrary
+import org.luckyobserver.getafterit.metrics.Track
+import org.luckyobserver.getafterit.metrics.analyze
+import org.luckyobserver.getafterit.metrics.readTracks
+import org.luckyobserver.getafterit.ui.ActivityScreen
+import org.luckyobserver.getafterit.ui.METERS_PER_MILE
 import org.luckyobserver.getafterit.metrics.RunSummary
 import org.luckyobserver.getafterit.ui.OfflineMapState
 import org.luckyobserver.getafterit.settings.MODE_RUN
@@ -103,6 +109,8 @@ class MainActivity : ComponentActivity() {
     private var showSettings by mutableStateOf(false)
     private var tab by mutableStateOf(Tab.START)
     private var history by mutableStateOf<List<RunSummary>>(emptyList())
+    /** The activity whose screen is open. */
+    private var openRun by mutableStateOf<RunSummary?>(null)
     /** Files the last import couldn't read, one per line; null when it read them all. */
     private var importProblems by mutableStateOf<String?>(null)
     private var routes by mutableStateOf<List<CourseStore.Saved>>(emptyList())
@@ -536,6 +544,28 @@ class MainActivity : ComponentActivity() {
             )
             return
         }
+        openRun?.let { run ->
+            ActivityScreen(
+                run = run,
+                miles = miles,
+                load = { loadDetail(run) },
+                onBack = { openRun = null },
+                onShare = { shareRun(run) },
+                onSaveAsRoute = { saveAsRoute(run) },
+                onRename = { title ->
+                    lifecycleScope.launch {
+                        withContext(Dispatchers.IO) { RunLibrary.rename(this@MainActivity, run.file, title) }
+                        openRun = run.copy(title = title)
+                        refreshHistory()
+                    }
+                },
+                onDelete = {
+                    openRun = null
+                    deleteRun(run)
+                },
+            )
+            return
+        }
         if (runActive) {
             RecordingScreen(
                 stats = stats,
@@ -642,6 +672,7 @@ class MainActivity : ComponentActivity() {
                     onShareRun = ::shareRun,
                     onSaveAsRoute = ::saveAsRoute,
                     onDelete = ::deleteRun,
+                    onOpen = { openRun = it },
                     modifier = content,
                 )
             }
@@ -664,6 +695,14 @@ class MainActivity : ComponentActivity() {
             .putExtra(Intent.EXTRA_STREAM, uri)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         startActivity(Intent.createChooser(send, run.title))
+    }
+
+    private suspend fun loadDetail(run: RunSummary): ActivityDetail = withContext(Dispatchers.IO) {
+        val file = File(RunLibrary.dir(this@MainActivity), run.file)
+        var track: Track? = null
+        file.inputStream().use { input -> readTracks(file.name, input) { if (track == null) track = it } }
+        val settings = SettingsStore.get(this@MainActivity)
+        analyze(track!!, if (settings.miles) METERS_PER_MILE else 1000.0, settings.maxHr)
     }
 
     /** Adds a recorded activity's track to the saved routes, to follow later. */

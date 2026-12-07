@@ -147,7 +147,7 @@ class RunRecorder(context: Context, private val climbStepM: Double) {
             append("</trk></gpx>\n")
         }
 
-        private fun escape(s: String) =
+        fun escape(s: String) =
             s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     }
 }

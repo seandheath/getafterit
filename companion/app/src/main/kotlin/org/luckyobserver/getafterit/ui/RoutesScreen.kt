@@ -3,14 +3,11 @@ package org.luckyobserver.getafterit.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,36 +64,9 @@ fun RoutesScreen(
         }
     }
     renaming?.let { from ->
-        RenameDialog(from, taken = routes.map { it.name }, onDismiss = { renaming = null }) { to ->
+        RenameDialog("Rename route", from, taken = routes.map { it.name }, onDismiss = { renaming = null }) { to ->
             onRename(from, to)
             renaming = null
         }
     }
-}
-
-@Composable
-private fun RenameDialog(from: String, taken: List<String>, onDismiss: () -> Unit, onRename: (String) -> Unit) {
-    var to by remember { mutableStateOf(from) }
-    val name = to.trim()
-    val problem = when {
-        name.isEmpty() -> "Enter a name."
-        name != from && name in taken -> "A route already has that name."
-        else -> null
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Rename route") },
-        text = {
-            OutlinedTextField(
-                value = to,
-                onValueChange = { to = it },
-                singleLine = true,
-                label = { Text("Name") },
-                isError = problem != null,
-                supportingText = { problem?.let { Text(it) } },
-            )
-        },
-        confirmButton = { TextButton(enabled = problem == null, onClick = { onRename(name) }) { Text("Rename") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
 }

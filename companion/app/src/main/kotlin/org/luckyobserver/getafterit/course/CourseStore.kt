@@ -45,7 +45,9 @@ object CourseStore {
             val copy = libraryFile(context, current.name)
             if (!copy.exists()) File(context.filesDir, FILE).copyTo(copy)
         }
-        return File(context.filesDir, LIBRARY).listFiles()!!
+        val dir = File(context.filesDir, LIBRARY)
+        if (!dir.exists()) return emptyList()  // no route loaded yet
+        return dir.listFiles()!!
             .sortedByDescending { it.lastModified() }
             .map { read(it) }
     }
@@ -60,7 +62,7 @@ object CourseStore {
 
     /** Parses the GPX at [uri] and makes it the course. Throws if it isn't a usable GPX. */
     fun load(context: Context, uri: Uri) {
-        val name = displayName(context, uri)
+        val name = displayName(context, uri).removeSuffix(".gpx")
         save(context, name, context.contentResolver.openInputStream(uri)!!.use { parseGpx(it) })
         pick(context, name)
     }
@@ -93,7 +95,6 @@ object CourseStore {
     fun displayName(context: Context, uri: Uri): String =
         context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { if (it.moveToFirst()) it.getString(0) else null }
-            ?.removeSuffix(".gpx")
             ?: uri.lastPathSegment
             ?: "Route"
 }

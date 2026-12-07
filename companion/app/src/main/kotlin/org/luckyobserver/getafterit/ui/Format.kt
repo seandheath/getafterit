@@ -2,7 +2,7 @@ package org.luckyobserver.getafterit.ui
 
 import java.util.Locale
 
-private const val METERS_PER_MILE = 1609.344
+const val METERS_PER_MILE = 1609.344
 private const val FEET_PER_METER = 3.28084
 
 fun formatDuration(secs: Long): String =

@@ -75,7 +75,12 @@ object PebbleMessenger {
     /** Idempotent close. Safe to call multiple times. */
     fun close() {
         synchronized(this) {
-            sender?.close()
+            try {
+                sender?.close()
+            } catch (e: IllegalArgumentException) {
+                // PebbleKit unbinds even when the bind never succeeded (no Pebble app); nothing to release then.
+                Log.w(TAG, "Pebble sender was not bound: ${e.message}")
+            }
             sender = null
             failureCount.set(0)
         }

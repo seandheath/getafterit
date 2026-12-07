@@ -6,13 +6,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,4 +59,32 @@ fun EmptyState(icon: Int, title: String, body: String, action: String, onAction:
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         FilledTonalButton(onClick = onAction) { Text(action) }
     }
+}
+
+/** Asks for a new name for [from]; names in [taken] (other than [from]) are refused. */
+@Composable
+fun RenameDialog(title: String, from: String, taken: List<String>, onDismiss: () -> Unit, onRename: (String) -> Unit) {
+    var to by remember { mutableStateOf(from) }
+    val name = to.trim()
+    val problem = when {
+        name.isEmpty() -> "Enter a name."
+        name != from && name in taken -> "That name is taken."
+        else -> null
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value = to,
+                onValueChange = { to = it },
+                singleLine = true,
+                label = { Text("Name") },
+                isError = problem != null,
+                supportingText = { problem?.let { Text(it) } },
+            )
+        },
+        confirmButton = { TextButton(enabled = problem == null, onClick = { onRename(name) }) { Text("Rename") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

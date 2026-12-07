@@ -1,0 +1,97 @@
+package org.luckyobserver.getafterit.metrics
+
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.temporal.TemporalAdjusters
+
+enum class Period { WEEK, MONTH, YEAR, ALL }
+
+/** Sums over some activities; workouts count toward [count] and [movingMs] but have no distance or climb. */
+data class Totals(val count: Int, val movingMs: Long, val distM: Double, val gainM: Double)
+
+fun totals(runs: List<RunSummary>) = Totals(
+    count = runs.size,
+    movingMs = runs.sumOf { if (it.activity == "workout") it.elapsedMs else it.movingMs },
+    distM = runs.sumOf { it.distM },
+    gainM = runs.sumOf { it.gainM },
+)
+
+/** Where each period starts and how long it is, in [zone] with weeks starting on [weekStart]. */
+class Calendar(val zone: ZoneId, private val weekStart: DayOfWeek) {
+    fun start(period: Period, day: LocalDate): LocalDate = when (period) {
+        Period.WEEK -> day.with(TemporalAdjusters.previousOrSame(weekStart))
+        Period.MONTH -> day.withDayOfMonth(1)
+        Period.YEAR, Period.ALL -> day.withDayOfYear(1)
+    }
+
+    fun next(period: Period, start: LocalDate): LocalDate = when (period) {
+        Period.WEEK -> start.plusWeeks(1)
+        Period.MONTH -> start.plusMonths(1)
+        Period.YEAR, Period.ALL -> start.plusYears(1)
+    }
+
+    fun previous(period: Period, start: LocalDate): LocalDate = when (period) {
+        Period.WEEK -> start.minusWeeks(1)
+        Period.MONTH -> start.minusMonths(1)
+        Period.YEAR, Period.ALL -> start.minusYears(1)
+    }
+
+    fun day(run: RunSummary): LocalDate = ZonedDateTime.ofInstant(Instant.ofEpochMilli(run.startMs), zone).toLocalDate()
+
+    fun millis(day: LocalDate) = day.atStartOfDay(zone).toInstant().toEpochMilli()
+
+    /** Activities from [from] up to, not including, [until]. */
+    fun between(runs: List<RunSummary>, from: LocalDate, until: LocalDate) =
+        runs.filter { it.startMs >= millis(from) && it.startMs < millis(until) }
+}
+
+/** The current period's totals and the previous period's up to the same point, for "vs last week". */
+fun periodTotals(runs: List<RunSummary>, period: Period, nowMs: Long, cal: Calendar): Pair<Totals, Totals?> {
+    if (period == Period.ALL) return totals(runs) to null
+    val today = ZonedDateTime.ofInstant(Instant.ofEpochMilli(nowMs), cal.zone).toLocalDate()
+    val start = cal.start(period, today)
+    val prevStart = cal.previous(period, start)
+    val elapsed = nowMs - cal.millis(start)
+    val current = runs.filter { it.startMs >= cal.millis(start) && it.startMs <= nowMs }
+    val previous = runs.filter { it.startMs >= cal.millis(prevStart) && it.startMs <= cal.millis(prevStart) + elapsed }
+    return totals(current) to totals(previous)
+}
+
+/** The last [count] periods, oldest first, each with its start day; for All, every year since the first activity. */
+fun buckets(runs: List<RunSummary>, period: Period, today: LocalDate, cal: Calendar, count: Int = 12): List<Pair<LocalDate, Totals>> {
+    val last = cal.start(period, today)
+    val first = if (period == Period.ALL) {
+        cal.start(period, runs.minOfOrNull { cal.day(it) } ?: today)
+    } else {
+        generateSequence(last) { cal.previous(period, it) }.elementAt(count - 1)
+    }
+    return generateSequence(first) { cal.next(period, it) }.takeWhile { !it.isAfter(last) }
+        .map { start -> start to totals(cal.between(runs, start, cal.next(period, start))) }
+        .toList()
+}
+
+/** Weeks in a row, ending this week or last, with at least one activity. */
+fun weekStreak(runs: List<RunSummary>, today: LocalDate, cal: Calendar): Int {
+    val weeks = runs.map { cal.start(Period.WEEK, cal.day(it)) }.toSet()
+    var week = cal.start(Period.WEEK, today)
+    if (week !in weeks) week = cal.previous(Period.WEEK, week)  // this week isn't over yet
+    var streak = 0
+    while (week in weeks) {
+        streak++
+        week = cal.previous(Period.WEEK, week)
+    }
+    return streak
+}
+
+/** Best efforts across every activity, or null when none qualifies. */
+class Records(runs: List<RunSummary>) {
+    private val moving = runs.filter { it.activity != "workout" }
+    val longest = moving.maxByOrNull { it.distM }?.takeIf { it.distM > 0 }
+    val mostClimb = moving.maxByOrNull { it.gainM }?.takeIf { it.gainM > 0 }
+    val longestTime = moving.maxByOrNull { it.movingMs }?.takeIf { it.movingMs > 0 }
+    /** Fastest average pace over at least 5 km, so a jog to the corner doesn't count. */
+    val fastest = moving.filter { it.distM >= 5000 }.minByOrNull { it.movingMs / it.distM }
+}
