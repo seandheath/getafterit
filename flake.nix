@@ -75,6 +75,7 @@
           pebble-env
           pkgs.nodejs_22
           pkgs.jdk21
+          pkgs.betterleaks  # secret scan: .githooks/pre-commit and scripts/export-github.sh
           pkgs.librsvg  # rsvg-convert renders resources/images/*.svg to the PNGs the watchapp uses
           androidSdk
         ];
@@ -84,6 +85,7 @@
         JAVA_HOME = "${pkgs.jdk21}/lib/openjdk";
         shellHook = ''
           PS1="(nix:get-after-it) $PS1"
+          git config core.hooksPath .githooks
         '';
       };
     };

@@ -1,0 +1,3 @@
+Needs the free Get After It Android app, from https://github.com/seandheath/getafterit/releases/latest (install the .apk on your phone). The watch app does nothing on its own.
+
+Run, hike and workout tracker with a live map on the watch. The phone records your activity and draws an OpenStreetMap or offline map, following a GPX route or your own trail. Distance, moving time, pace, climb, distance to go and heart rate, from the watch or a Bluetooth chest strap. Your history stays on your phone: no account, no cloud. Open source (GPL-3.0).

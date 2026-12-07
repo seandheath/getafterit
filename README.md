@@ -229,6 +229,9 @@ nix develop      # optional: a shell with every tool; the make targets enter it 
 The first `make build` installs the pinned Pebble SDK into your home directory and the Pebble tool
 into `.venv`.
 
+Entering the dev shell turns on `.githooks/pre-commit`, which runs Betterleaks on staged changes and
+blocks a commit that contains a secret.
+
 ### Building and testing
 
 ```sh
@@ -274,6 +277,13 @@ The APK is `companion/app/build/outputs/apk/release/app-release.apk`. Pushing a 
 runs `.github/workflows/release.yml`, which builds both apps and attaches them to a release; it
 needs the repository secrets `RELEASE_KEYSTORE_B64` (the key file, base64) and
 `RELEASE_KEYSTORE_PASSWORD`.
+
+### Pebble appstore
+
+`make publish` uploads the watch app to the Pebble appstore, after a one-time
+`nix develop --command pebble-env pebble login`. Bump `version` in `package.json` first; add release notes with
+`NOTES="..."`. The listing's description, icons and screenshots come from `store/`. They apply only when
+the listing is first created. After that, change them in the Pebble developer dashboard.
 
 ## License
 
