@@ -1,6 +1,7 @@
 package org.luckyobserver.getafterit.metrics
 
 import android.content.Context
+import org.luckyobserver.getafterit.course.LatLon
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -16,12 +17,17 @@ class RunRecorder(context: Context, private val climbStepM: Double) {
     private val current = File(context.filesDir, CURRENT)
     private var stats = TrackStats(climbStepM)
     private var lastEle: Double? = null
+    private var lastPos: LatLon? = null
     private var baroOffset: Double? = null
+    private var hrSum = 0L
+    private var hrCount = 0
 
-    /** A snapshot of the totals so far. */
-    data class Totals(val distM: Double, val movingMs: Long, val gainM: Double, val lossM: Double)
+    /** A snapshot of the totals so far; [avgHr] is null before the first heart rate. */
+    data class Totals(val distM: Double, val movingMs: Long, val gainM: Double, val lossM: Double, val avgHr: Int?)
 
-    @Synchronized fun totals() = Totals(stats.distM, stats.movingMs, stats.gainM, stats.lossM)
+    @Synchronized fun totals() = Totals(
+        stats.distM, stats.movingMs, stats.gainM, stats.lossM, if (hrCount == 0) null else (hrSum / hrCount).toInt(),
+    )
 
     @Synchronized fun start() {
         current.delete()
@@ -38,9 +44,14 @@ class RunRecorder(context: Context, private val climbStepM: Double) {
             }
             val p = parse(line)
             stats.add(p)
+            countHr(p.hr)
             lastEle = p.eleM ?: lastEle
+            lastPos = LatLon(p.lat, p.lon)
         }
     }
+
+    /** Where the last point was recorded, or null before the first. */
+    @Synchronized fun lastPosition(): LatLon? = lastPos
 
     /** Ends the current track segment; the next point starts a new one. */
     @Synchronized fun pause() {
@@ -61,7 +72,9 @@ class RunRecorder(context: Context, private val climbStepM: Double) {
         val p = TrackPoint(timeMs, lat, lon, speedMps, ele, hr)
         current.appendText(format(p) + "\n")
         stats.add(p)
+        countHr(hr)
         lastEle = ele ?: lastEle
+        lastPos = LatLon(lat, lon)
     }
 
     /** Saves the run as GPX of [activity] (a GPX `<type>` such as "running") and returns it; null when no point was recorded. */
@@ -77,10 +90,19 @@ class RunRecorder(context: Context, private val climbStepM: Double) {
         return File(dir, "$name.gpx").apply { writeText(toGpx(Track(name, activity, segments))) }
     }
 
+    private fun countHr(hr: Int?) {
+        if (hr == null) return
+        hrSum += hr
+        hrCount++
+    }
+
     private fun reset() {
         stats = TrackStats(climbStepM)
         lastEle = null
+        lastPos = null
         baroOffset = null
+        hrSum = 0
+        hrCount = 0
     }
 
     companion object {

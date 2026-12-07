@@ -31,7 +31,7 @@ class SettingsTest {
     }
 
     @Test fun watchMessageCarriesEverySetting() {
-        val msg = Settings(miles = false, maxHr = 180, mode = MODE_WORKOUT).toWatch()
+        val msg = Settings(miles = false, maxHr = 180, mode = MODE_WORKOUT, forwardsUp = true).toWatch()
         assertEquals(PebbleDictionaryItem.Int32(0), msg[Keys.SET_MILES])
         assertEquals(PebbleDictionaryItem.Int32(180), msg[Keys.SET_MAX_HR])
         val maps = (msg[Keys.SET_MAP_SLOTS] as PebbleDictionaryItem.Bytes).value
@@ -43,7 +43,8 @@ class SettingsTest {
         assertEquals(PebbleDictionaryItem.Int32(MODE_WORKOUT), msg[Keys.SET_MODE])
         assertEquals(STATS_SCREENS * STAT_SLOTS, (msg[Keys.SET_STATS_SLOTS] as PebbleDictionaryItem.Bytes).value.size)
         assertEquals(PebbleDictionaryItem.Int32(0b111111), msg[Keys.SET_MODES])
-        assertEquals(8, msg.size)
+        assertEquals(PebbleDictionaryItem.Int32(1), msg[Keys.SET_FORWARDS_UP])
+        assertEquals(9, msg.size)
     }
 
     @Test fun activitiesKnowTheirMapCourseAndType() {
@@ -51,6 +52,7 @@ class SettingsTest {
         assertEquals(listOf(MODE_RUN_TRACK, MODE_HIKE_TRACK), MODE_NAMES.indices.filter(::followsCourse))
         assertEquals("hiking", activityId(MODE_HIKE_RECORD))
         assertEquals("running", activityId(MODE_RUN))
+        assertEquals("workout", activityId(MODE_WORKOUT))
     }
 
     @Test fun rejectsNoModes() {

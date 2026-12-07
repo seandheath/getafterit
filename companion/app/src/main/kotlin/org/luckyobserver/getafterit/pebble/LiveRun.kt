@@ -11,7 +11,11 @@ object LiveRun {
         val paceSKm: Int?,
         val gainM: Long,
         val lossM: Long,
-        val strapHr: Int?,
+        /** Since the start, pauses included, as History counts a workout's time. */
+        val elapsedS: Long,
+        /** From the strap when it's fresh, else the watch. */
+        val hr: Int?,
+        val avgHr: Int?,
         val atMs: Long,
     )
 

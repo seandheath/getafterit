@@ -6,11 +6,10 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Looper
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -57,7 +57,7 @@ private const val MARKER_R = 9
  */
 @SuppressLint("MissingPermission")
 @Composable
-fun PhoneMap(course: CourseStore.Saved?, trail: List<LatLon>) {
+fun PhoneMap(course: CourseStore.Saved?, trail: List<LatLon>, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     var fix by remember { mutableStateOf<LatLon?>(null) }
     var image by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -89,19 +89,19 @@ fun PhoneMap(course: CourseStore.Saved?, trail: List<LatLon>) {
         }
     }
 
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth().height(240.dp)) {
-            val img = image
-            if (img == null) {
-                Text("Waiting for GPS…", style = MaterialTheme.typography.bodyLarge)
-            } else {
-                Image(img, contentDescription = "Map", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth())
-            }
+    Box(contentAlignment = Alignment.Center, modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+        val img = image
+        if (img == null) {
+            Text("Waiting for GPS…", style = MaterialTheme.typography.bodyLarge)
+        } else {
+            Image(img, contentDescription = "Map", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
+        // Tiles are light whatever the theme, so the credit is dark on a light scrim.
         Text(
             SettingsStore.get(context).attribution,
             style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            color = Color.Black,
+            modifier = Modifier.align(Alignment.BottomStart).background(Color.White.copy(alpha = 0.7f)).padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }
 }

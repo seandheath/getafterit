@@ -79,6 +79,8 @@
           androidSdk
         ];
         ANDROID_HOME = "${androidSdk}/libexec/android-sdk";
+        # GitHub's runners set ANDROID_SDK_ROOT to their own SDK, and Gradle refuses two different paths.
+        ANDROID_SDK_ROOT = "${androidSdk}/libexec/android-sdk";
         JAVA_HOME = "${pkgs.jdk21}/lib/openjdk";
         shellHook = ''
           PS1="(nix:get-after-it) $PS1"

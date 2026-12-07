@@ -71,6 +71,11 @@ object RunLibrary {
         return runs.sortedByDescending { it.startMs }
     }
 
+    /** Removes the activity saved as [file]; the index drops it on the next [all]. */
+    @Synchronized fun delete(context: Context, file: String) {
+        File(dir(context), file).delete()
+    }
+
     class ImportResult(val added: Int, val skipped: Int)
 
     /**

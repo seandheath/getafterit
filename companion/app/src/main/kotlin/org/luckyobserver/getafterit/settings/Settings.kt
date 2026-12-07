@@ -24,8 +24,8 @@ private const val OSM_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 
 /**
  * The activities picked before starting; order matches the Mode enum in src/c/main.c.
- * Track ones follow the loaded course, Record ones just record the breadcrumb;
- * Workout is timed on the watch and not recorded.
+ * Route ones follow the loaded route, Record ones just record the breadcrumb;
+ * Workout records heart rate at the place it started.
  */
 const val MODE_RUN = 0
 const val MODE_RUN_TRACK = 1
@@ -33,7 +33,7 @@ const val MODE_RUN_RECORD = 2
 const val MODE_HIKE_TRACK = 3
 const val MODE_HIKE_RECORD = 4
 const val MODE_WORKOUT = 5
-val MODE_NAMES = listOf("Run", "Run Track", "Record Run", "Hike Track", "Record Hike", "Workout")
+val MODE_NAMES = listOf("Run", "Run Route", "Record Run", "Hike Route", "Record Hike", "Workout")
 private const val ALL_MODES = (1 shl 6) - 1
 /** The activities with a map, in order; each has its own [MapScreens]. */
 val MAP_MODES = listOf(MODE_RUN_TRACK, MODE_RUN_RECORD, MODE_HIKE_TRACK, MODE_HIKE_RECORD)
@@ -41,7 +41,11 @@ val MAP_MODES = listOf(MODE_RUN_TRACK, MODE_RUN_RECORD, MODE_HIKE_TRACK, MODE_HI
 fun showsMap(mode: Int) = mode in MAP_MODES
 fun followsCourse(mode: Int) = mode == MODE_RUN_TRACK || mode == MODE_HIKE_TRACK
 /** The GPX `<type>` a recording of [mode] is saved with. */
-fun activityId(mode: Int) = if (mode == MODE_HIKE_TRACK || mode == MODE_HIKE_RECORD) "hiking" else "running"
+fun activityId(mode: Int) = when (mode) {
+    MODE_HIKE_TRACK, MODE_HIKE_RECORD -> "hiking"
+    MODE_WORKOUT -> "workout"
+    else -> "running"
+}
 
 /** A map activity's map screens ([MAP_SCREENS] x [MAP_SLOTS]) and its stats page ([STAT_SLOTS]). */
 data class MapScreens(val map: List<Int>, val stats: List<Int>)
@@ -68,7 +72,7 @@ data class Settings(
     val customTileUrl: String = OSM_URL,
     /** Show heart rate from the paired chest strap instead of the watch sensor while the watch app is open. */
     val strapHr: Boolean = false,
-    /** Vibrate and show OFF COURSE on the watch when more than 50 m from the course. */
+    /** Vibrate and show OFF ROUTE on the watch when more than 50 m from the route. */
     val offCourseAlert: Boolean = false,
     /** Picked on the Ready screen or the watch; whichever changed it last wins. */
     val mode: Int = MODE_RUN,
@@ -99,7 +103,7 @@ data class Settings(
         else -> null
     }
 
-    /** The watch's settings message (keys 140-150). */
+    /** The watch's settings message (keys 140-151). */
     fun toWatch(): PebbleDictionary = mapOf(
         Keys.SET_MILES to PebbleDictionaryItem.Int32(if (miles) 1 else 0),
         Keys.SET_BACKLIGHT to PebbleDictionaryItem.Int32(if (backlight) 1 else 0),
@@ -109,6 +113,7 @@ data class Settings(
         Keys.SET_STATS_SLOTS to bytes(statsSlots),
         Keys.SET_MODE to PebbleDictionaryItem.Int32(mode),
         Keys.SET_MODES to PebbleDictionaryItem.Int32(modes),
+        Keys.SET_FORWARDS_UP to PebbleDictionaryItem.Int32(if (forwardsUp) 1 else 0),
     )
 
     private fun bytes(slots: List<Int>) = PebbleDictionaryItem.Bytes(slots.map { it.toByte() }.toByteArray())

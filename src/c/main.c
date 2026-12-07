@@ -23,6 +23,9 @@
 #define MODE_KEY 6      // mode picked on the watch
 #define HELLO_KEY 7     // watchapp ready to receive; the companion replies with settings and run state
 #define PAUSED_KEY 8    // 1 while the run is paused; sent with every message during a run
+#define WATCH_HR_KEY 10 // the wrist sensor's heart rate, every WATCH_HR_S while recording without a strap
+#define FORWARDS_UP_KEY 11  // map orientation flipped on the paused screen; the phone saves it
+#define WATCH_HR_S 5
 #define DRAG_MIN_PX 6   // smaller finger movements are taps, not drags
 // Companion → watch keys. Lengths in meters, pace in seconds per km.
 #define CO_RUN_STARTED 110
@@ -57,8 +60,9 @@
 #define SET_MODE_KEY 146
 #define SET_STATS_SLOTS_KEY 147  // Run's stats screens
 #define SET_MODES_KEY 150        // bit per Mode: which ones Select cycles through
+#define SET_FORWARDS_UP_KEY 151
 #define RUN_KEY 1
-#define SETTINGS_KEY 5  // 2-4 held earlier layouts
+#define SETTINGS_KEY 6  // 2-5 held earlier layouts
 #define SUMMARY_ROW_H 36
 
 typedef enum {
@@ -85,19 +89,19 @@ typedef enum {
   STAT_COUNT,
 } Stat;
 
-// The activities picked with Select before starting. Every one but Workout is
-// recorded by the companion; the map ones keep their order, MAP_MODES of them.
+// The activities picked on the first screen, all recorded by the companion; the
+// map ones keep their order, MAP_MODES of them.
 typedef enum {
   MODE_RUN,          // stats screens only
   MODE_RUN_TRACK,    // map, following the phone's loaded course
   MODE_RUN_RECORD,   // map and breadcrumb, no course
   MODE_HIKE_TRACK,
   MODE_HIKE_RECORD,
-  MODE_WORKOUT,      // heart rate and time, on the watch only
+  MODE_WORKOUT,      // heart rate and time; the phone records heart rate at the start location
   MODE_COUNT,
 } Mode;
 
-static const char *MODE_NAMES[] = {"RUN", "RUN TRACK", "RECORD RUN", "HIKE TRACK", "RECORD HIKE", "WORKOUT"};
+static const char *MODE_NAMES[] = {"RUN", "RUN ROUTE", "RECORD RUN", "HIKE ROUTE", "RECORD HIKE", "WORKOUT"};
 #define MAP_MODES 4
 // Run's stats screens cycle with the same code as the map screens.
 #define STATS_SCREENS MAP_SCREENS
@@ -124,6 +128,7 @@ typedef struct {
   uint8_t stats_slots[STATS_SCREENS][STAT_SLOTS];
   uint8_t mode;
   uint8_t modes;  // bit per Mode
+  bool forwards_up;
 } Settings;
 
 #define TRACK_SCREENS {                                       \
@@ -201,6 +206,7 @@ static struct {
   int32_t scroll_x;  // how far the view is dragged from the runner; 0,0 follows them
   int32_t scroll_y;
   bool dragging;
+  bool touch_locked;  // from launch, so a brushing hand can't scroll the map; double Back toggles it
   GPoint drag;       // current finger movement, applied to the shown image
   GPoint shift;      // drags the phone hasn't redrawn yet; cleared when a new image lands
   bool summary;      // run stopped, showing its stats until Back quits
@@ -237,6 +243,8 @@ static bool s_strap_hr;  // strap readings are fresh, so the wrist sensor runs a
 #define INDICATOR_MS 3000
 static bool s_indicator;
 static AppTimer *s_indicator_timer;
+#define LOCK_SHOWN_MS 1500
+static AppTimer *s_lock_timer;  // the padlock shows while this runs, after a lock or unlock
 static bool s_companion_missing;
 static time_t s_companion_at;  // last message from the companion
 // After this long without hearing from the companion, nudge it: a companion
@@ -259,10 +267,8 @@ static GBitmap *s_back;
 static bool s_has_image;
 static GPath *s_arrow;
 static GPath *s_play;
-static GPath *s_heart;  // the heart's point; draw_heart adds the two lobes
 static const GPathInfo ARROW_INFO = {3, (GPoint[]){{0, -15}, {6, -5}, {-6, -5}}};
 static const GPathInfo PLAY_INFO = {3, (GPoint[]){{-6, -8}, {8, 0}, {-6, 8}}};
-static const GPathInfo HEART_INFO = {3, (GPoint[]){{-11, -1}, {11, -1}, {0, 11}}};
 
 static int32_t unit_m(void) {
   return s_settings.miles ? 1609 : 1000;
@@ -422,18 +428,89 @@ static void format_stat(Stat stat, const char **label, char *value, size_t n) {
 }
 
 // [label_w] narrows the label alone (from the aligned edge), leaving room for the map's top centre field.
+// Pebble can't draw translucent shapes, so the pixels behind text are lightened in the
+// frame buffer instead, each channel halfway to white: dark map spots stay readable.
+static void lighten(GContext *ctx, GRect r) {
+  GBitmap *fb = graphics_capture_frame_buffer(ctx);
+  GRect fb_bounds = gbitmap_get_bounds(fb);
+  grect_clip(&r, &fb_bounds);
+  for (int y = r.origin.y; y < r.origin.y + r.size.h; y++) {
+    uint8_t *row = gbitmap_get_data_row_info(fb, y).data;
+    for (int x = r.origin.x; x < r.origin.x + r.size.w; x++) {
+      GColor c = (GColor){.argb = row[x]};
+      c.r = (c.r + 4) / 2;
+      c.g = (c.g + 4) / 2;
+      c.b = (c.b + 4) / 2;
+      row[x] = c.argb;
+    }
+  }
+  graphics_release_frame_buffer(ctx, fb);
+}
+
+// Black text on a lightened patch the size of the text.
+static void draw_text_lightened(GContext *ctx, const char *text, GFont font, GRect rect, GTextAlignment align) {
+  if (!text[0]) return;
+  GSize size = graphics_text_layout_get_content_size(text, font, rect, GTextOverflowModeTrailingEllipsis, align);
+  int x = align == GTextAlignmentLeft ? rect.origin.x
+        : align == GTextAlignmentRight ? rect.origin.x + rect.size.w - size.w
+        : rect.origin.x + (rect.size.w - size.w) / 2;
+  lighten(ctx, GRect(x - 2, rect.origin.y, size.w + 4, size.h + 2));
+  graphics_context_set_text_color(ctx, GColorBlack);
+  graphics_draw_text(ctx, text, font, rect, GTextOverflowModeTrailingEllipsis, align, NULL);
+}
+
+// A red heart with lobes of radius r, and to its right where the reading comes from: a
+// Bluetooth rune for the strap, a watch for the wrist sensor.
+static void draw_heart(GContext *ctx, GPoint c, int r) {
+  graphics_context_set_fill_color(ctx, GColorRed);
+  graphics_fill_circle(ctx, GPoint(c.x - r + 1, c.y - r / 2), r);
+  graphics_fill_circle(ctx, GPoint(c.x + r - 1, c.y - r / 2), r);
+  GPoint point[] = {{-2 * r + 1, -1}, {2 * r - 1, -1}, {0, 2 * r - 1}};
+  GPath path = {.num_points = 3, .points = point, .offset = c};
+  gpath_draw_filled(ctx, &path);
+
+  int x = c.x + 3 * r + 2;
+  graphics_context_set_fill_color(ctx, GColorBlack);
+  graphics_context_set_stroke_color(ctx, GColorBlack);
+  if (s_strap_hr) {
+    int h = r + 3;
+    int a = r / 2 + 2;
+    graphics_context_set_stroke_width(ctx, r / 3);
+    graphics_draw_line(ctx, GPoint(x, c.y - h), GPoint(x, c.y + h));
+    graphics_draw_line(ctx, GPoint(x, c.y - h), GPoint(x + a, c.y - h / 2));
+    graphics_draw_line(ctx, GPoint(x + a, c.y - h / 2), GPoint(x - a, c.y + h / 2));
+    graphics_draw_line(ctx, GPoint(x, c.y + h), GPoint(x + a, c.y + h / 2));
+    graphics_draw_line(ctx, GPoint(x + a, c.y + h / 2), GPoint(x - a, c.y - h / 2));
+    graphics_context_set_stroke_width(ctx, 1);
+    return;
+  }
+  // The case with a light face, and a strap stub above and below.
+  GRect body = GRect(x - r, c.y - r - 1, 2 * r, 2 * r + 2);
+  graphics_fill_rect(ctx, GRect(x - r / 2, body.origin.y - r / 2 - 1, r, body.size.h + r + 2), 0, GCornerNone);
+  graphics_fill_rect(ctx, body, r / 3, GCornersAll);
+  graphics_context_set_fill_color(ctx, GColorWhite);
+  graphics_fill_rect(ctx, grect_inset(body, GEdgeInsets(r / 3)), 0, GCornerNone);
+}
+
 static void draw_stat(GContext *ctx, Stat stat, GRect box, GTextAlignment align, int label_w) {
   const char *label = "";
   char value[16];
   format_stat(stat, &label, value, sizeof(value));
-  graphics_context_set_text_color(ctx, GColorBlack);
   int label_x = align == GTextAlignmentRight ? box.origin.x + box.size.w - label_w : box.origin.x;
-  graphics_draw_text(ctx, label, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                     GRect(label_x, box.origin.y + 4, label_w, 16),
-                     GTextOverflowModeTrailingEllipsis, align, NULL);
-  graphics_draw_text(ctx, value, fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD),
-                     GRect(box.origin.x, box.origin.y + 20, box.size.w, 34),
-                     GTextOverflowModeTrailingEllipsis, align, NULL);
+  if (stat == STAT_HR) {
+    // The heart stands in for the HR label and shows where the reading comes from.
+    int x = align == GTextAlignmentLeft ? label_x + 5
+          : align == GTextAlignmentRight ? label_x + label_w - 15
+          : label_x + label_w / 2 - 5;
+    GPoint c = GPoint(x, box.origin.y + 12);
+    lighten(ctx, GRect(c.x - 7, c.y - 7, 24, 15));
+    draw_heart(ctx, c, 3);
+  } else {
+    draw_text_lightened(ctx, label, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                        GRect(label_x, box.origin.y + 4, label_w, 16), align);
+  }
+  draw_text_lightened(ctx, value, fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD),
+                      GRect(box.origin.x, box.origin.y + 20, box.size.w, 34), align);
 }
 
 // During a run the header only shows with the screen dots, or for an alert.
@@ -461,7 +538,7 @@ static void draw_header(GContext *ctx, GRect bounds) {
     state = "MAP SCROLLED";
   } else if (s.off_course) {
     graphics_context_set_fill_color(ctx, GColorOrange);
-    state = "OFF COURSE";
+    state = "OFF ROUTE";
   } else {
     graphics_context_set_fill_color(ctx, s.running ? GColorIslamicGreen : GColorBlack);
   }
@@ -567,11 +644,27 @@ static void draw_map(GContext *ctx, GRect bounds) {
       const char *label = "";
       char value[16];
       format_stat(centre, &label, value, sizeof(value));
-      graphics_context_set_text_color(ctx, GColorBlack);
-      graphics_draw_text(ctx, value, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                         GRect(w / 2 - CENTRE_W / 2, top, CENTRE_W, 22),
-                         GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+      draw_text_lightened(ctx, value, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                          GRect(w / 2 - CENTRE_W / 2, top, CENTRE_W, 22), GTextAlignmentCenter);
     }
+  }
+  if (s_lock_timer) {
+    // A padlock at the bottom centre, between the bottom fields; open, its shackle is
+    // raised and swung right so one leg hangs free of the body.
+    int x = w / 2 - 6;
+    int y = h - 20;
+    lighten(ctx, GRect(x - 3, y - 8, 24, 27));
+    graphics_context_set_stroke_color(ctx, GColorBlack);
+    graphics_context_set_stroke_width(ctx, 2);
+    // The shackle is an arch: a half circle on two legs, the right one short and free when open.
+    int sx = s.touch_locked ? x + 2 : x + 8;
+    int top = s.touch_locked ? y : y - 5;
+    graphics_draw_arc(ctx, GRect(sx, top, 9, 9), GOvalScaleModeFitCircle, DEG_TO_TRIGANGLE(-90), DEG_TO_TRIGANGLE(90));
+    graphics_draw_line(ctx, GPoint(sx, top + 4), GPoint(sx, y + 7));
+    graphics_draw_line(ctx, GPoint(sx + 8, top + 4), GPoint(sx + 8, s.touch_locked ? y + 7 : y + 1));
+    graphics_context_set_fill_color(ctx, GColorBlack);
+    graphics_fill_rect(ctx, GRect(x, y + 6, 12, 10), 1, GCornersAll);
+    graphics_context_set_stroke_width(ctx, 1);
   }
   draw_header(ctx, bounds);
   if (s_indicator) draw_screen_dots(ctx, bounds);
@@ -593,13 +686,6 @@ static void draw_stats_page(GContext *ctx, GRect bounds, const uint8_t *slots) {
     graphics_draw_line(ctx, GPoint(0, HEADER_H + r * h), GPoint(bounds.size.w, HEADER_H + r * h));
   }
   graphics_draw_line(ctx, GPoint(w, HEADER_H), GPoint(w, bounds.size.h));
-}
-
-static void draw_heart(GContext *ctx, GPoint c) {
-  graphics_fill_circle(ctx, GPoint(c.x - 5, c.y - 3), 6);
-  graphics_fill_circle(ctx, GPoint(c.x + 5, c.y - 3), 6);
-  gpath_move_to(s_heart, c);
-  gpath_draw_filled(ctx, s_heart);
 }
 
 // Workout: heart rate on a zone arc, total time inside it, average and max below.
@@ -662,8 +748,7 @@ static void draw_workout(GContext *ctx, GRect bounds) {
     graphics_draw_text(ctx, text, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD), GRect(0, 56, w, 22),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   }
-  graphics_context_set_fill_color(ctx, GColorRed);
-  draw_heart(ctx, GPoint(c.x - 48, 100));
+  draw_heart(ctx, GPoint(c.x - 58, 100), 6);
   graphics_context_set_text_color(ctx, GColorBlack);
   format_int(text, sizeof(text), s.hr, has_hr);
   graphics_draw_text(ctx, text, fonts_get_system_font(has_hr ? FONT_KEY_LECO_42_NUMBERS : FONT_KEY_GOTHIC_28_BOLD),
@@ -724,10 +809,12 @@ static void draw_start_hint(GContext *ctx, GRect bounds) {
   gpath_draw_filled(ctx, s_play);
 }
 
-// Full-screen while paused; the icons sit beside the Up (stop) and Down (resume) buttons.
+// Full-screen while paused; each option sits beside its button: Up (stop), Select (map
+// orientation, on map activities) and Down (resume), with the title above and time below.
 static void draw_paused(GContext *ctx, GRect bounds) {
   int w = bounds.size.w - ACTION_BAR_W;
   int up_y = bounds.size.h / 4;
+  int mid_y = bounds.size.h / 2;
   int down_y = bounds.size.h * 3 / 4;
   graphics_context_set_fill_color(ctx, GColorWhite);
   graphics_fill_rect(ctx, bounds, 0, GCornerNone);
@@ -739,18 +826,21 @@ static void draw_paused(GContext *ctx, GRect bounds) {
   gpath_draw_filled(ctx, s_play);
   graphics_context_set_text_color(ctx, GColorBlack);
   GFont label = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+  graphics_draw_text(ctx, "Paused", fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD), GRect(0, 0, w, 34),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   graphics_draw_text(ctx, "Hold: stop & save", label, GRect(0, up_y - 12, w - 6, 22),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
-  graphics_draw_text(ctx, "Paused", fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD),
-                     GRect(0, bounds.size.h / 2 - 30, w, 34),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-  char elapsed[12];
-  format_duration(elapsed, sizeof(elapsed), s.elapsed_s);
-  graphics_draw_text(ctx, elapsed, fonts_get_system_font(FONT_KEY_GOTHIC_24),
-                     GRect(0, bounds.size.h / 2 + 2, w, 28),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  if (map_mode()) {
+    graphics_fill_circle(ctx, GPoint(w + ACTION_BAR_W / 2, mid_y), 5);
+    graphics_draw_text(ctx, s_settings.forwards_up ? "Map: forwards up" : "Map: north up", label,
+                       GRect(0, mid_y - 12, w - 6, 22), GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+  }
   graphics_draw_text(ctx, "Resume", label, GRect(0, down_y - 12, w - 6, 22),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+  char elapsed[12];
+  format_duration(elapsed, sizeof(elapsed), s.elapsed_s);
+  graphics_draw_text(ctx, elapsed, fonts_get_system_font(FONT_KEY_GOTHIC_24), GRect(0, bounds.size.h - 34, w, 28),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 }
 
 static const Stat RUN_SUMMARY[] = {
@@ -885,6 +975,13 @@ static void layer_update(Layer *layer, GContext *ctx) {
 
 static void send_state(uint32_t cmd);
 
+static void send_watch_hr(void) {
+  DictionaryIterator *out;
+  if (app_message_outbox_begin(&out) != APP_MSG_OK) return;  // busy with another message; the next one carries on
+  dict_write_uint16(out, WATCH_HR_KEY, s.hr);
+  app_message_outbox_send();
+}
+
 static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
   time_t quiet = time(NULL) - s_companion_at;
   if (quiet >= COMPANION_PING_S && quiet % COMPANION_PING_S == 0) send_state(0);
@@ -898,6 +995,8 @@ static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
     health_service_set_heart_rate_sample_period(strap ? 0 : 1);
   }
   s.hr = strap ? s.strap_hr : (int)health_service_peek_current_value(HealthMetricHeartRateBPM);
+  // The phone records heart rate; without a strap it only has the wrist's.
+  if (s.running && !strap && s.hr > 0 && time(NULL) % WATCH_HR_S == 0) send_watch_hr();
   if (s.running) {
     s.elapsed_s++;
     if (s.hr > s.hr_max) s.hr_max = s.hr;
@@ -925,8 +1024,11 @@ static void send_state(uint32_t cmd) {
   dict_write_int32(out, ZOOM_KEY, s.zoom);
   dict_write_int32(out, SCROLL_X_KEY, s.scroll_x);
   dict_write_int32(out, SCROLL_Y_KEY, s.scroll_y);
+  // Every message after the pick carries the activity: the one sent on picking can be
+  // dropped while the launch hello is still in flight, and the start must not lose it.
+  if (!s.picking) dict_write_uint8(out, MODE_KEY, s_settings.mode);
   if (cmd) dict_write_uint8(out, cmd, 1);
-  if (s.started && s_settings.mode != MODE_WORKOUT) dict_write_uint8(out, PAUSED_KEY, !s.running);
+  if (s.started) dict_write_uint8(out, PAUSED_KEY, !s.running);
   app_message_outbox_send();
 }
 
@@ -946,13 +1048,13 @@ static void show_indicator(void) {
   layer_mark_dirty(s_layer);
 }
 
-// Workouts stay on the watch; runs are recorded by the companion.
+// The companion records every activity.
 static void start_run(void) {
   s.started = true;
   s.running = true;
   show_indicator();
   vibes_short_pulse();
-  if (s_settings.mode != MODE_WORKOUT) send_state(CMD_START_KEY);
+  send_state(CMD_START_KEY);
   layer_mark_dirty(s_layer);
 }
 
@@ -967,7 +1069,7 @@ static void end_run(void) {
 
 static void stop_run(void) {
   end_run();
-  if (s_settings.mode != MODE_WORKOUT) send_state(CMD_STOP_KEY);
+  send_state(CMD_STOP_KEY);
 }
 
 // Picks the highlighted activity on the first screen; the companion keeps the choice.
@@ -977,14 +1079,7 @@ static void choose_activity(void) {
   persist_write_data(SETTINGS_KEY, &s_settings, sizeof(s_settings));
   s.screen = 0;
   s.map_page = true;
-  DictionaryIterator *out;
-  AppMessageResult result = app_message_outbox_begin(&out);
-  if (result != APP_MSG_OK) {
-    APP_LOG(APP_LOG_LEVEL_ERROR, "outbox_begin failed: %d", (int)result);
-    return;
-  }
-  dict_write_uint8(out, MODE_KEY, s_settings.mode);
-  app_message_outbox_send();
+  send_state(0);
 }
 
 // Moves the first screen's highlight to the next enabled activity, wrapping round.
@@ -1020,7 +1115,26 @@ static void select_long_handler(ClickRecognizerRef recognizer, void *context) {
   set_running(false);
 }
 
+// Flips the map between north up and forwards up; the phone redraws with it on the next fix.
+static void flip_orientation(void) {
+  s_settings.forwards_up = !s_settings.forwards_up;
+  persist_write_data(SETTINGS_KEY, &s_settings, sizeof(s_settings));
+  layer_mark_dirty(s_layer);
+  DictionaryIterator *out;
+  AppMessageResult result = app_message_outbox_begin(&out);
+  if (result != APP_MSG_OK) {
+    APP_LOG(APP_LOG_LEVEL_ERROR, "outbox_begin failed: %d", (int)result);
+    return;
+  }
+  dict_write_uint8(out, FORWARDS_UP_KEY, s_settings.forwards_up);
+  app_message_outbox_send();
+}
+
 static void select_handler(ClickRecognizerRef recognizer, void *context) {
+  if (paused() && map_mode()) {
+    flip_orientation();
+    return;
+  }
   if (paused() || s.summary) return;
   if (s.picking) {
     choose_activity();
@@ -1030,8 +1144,8 @@ static void select_handler(ClickRecognizerRef recognizer, void *context) {
   layer_mark_dirty(s_layer);
 }
 
-// Back goes from the ready screen to the activity list and from there exits;
-// during a run it does nothing, so dismissing notifications can't end or resume one.
+// Back goes from the ready screen to the activity list and from there exits; during a
+// run it recentres a scrolled map, never ending or resuming one.
 static void back_handler(ClickRecognizerRef recognizer, void *context) {
   // The summary's totals aren't reset for another activity, so it quits too.
   if (s.picking || s.summary) {
@@ -1050,6 +1164,20 @@ static void back_handler(ClickRecognizerRef recognizer, void *context) {
     s.pick = s_settings.mode;
     layer_mark_dirty(s_layer);
   }
+}
+
+static void hide_lock(void *context) {
+  s_lock_timer = NULL;
+  layer_mark_dirty(s_layer);
+}
+
+static void back_double_handler(ClickRecognizerRef recognizer, void *context) {
+  if (!s.started || paused() || !showing_map()) return;
+  s.touch_locked = !s.touch_locked;
+  vibes_short_pulse();
+  if (s_lock_timer) app_timer_cancel(s_lock_timer);
+  s_lock_timer = app_timer_register(LOCK_SHOWN_MS, hide_lock, NULL);
+  layer_mark_dirty(s_layer);
 }
 
 static void zoom_handler(ClickRecognizerRef recognizer, void *context) {
@@ -1139,6 +1267,7 @@ static void click_config(void *context) {
   window_single_click_subscribe(BUTTON_ID_SELECT, select_handler);
   window_long_click_subscribe(BUTTON_ID_SELECT, HOLD_MS, select_long_handler, NULL);
   window_single_click_subscribe(BUTTON_ID_BACK, back_handler);
+  window_multi_click_subscribe(BUTTON_ID_BACK, 2, 2, 0, true, back_double_handler);
   window_single_click_subscribe(BUTTON_ID_UP, screen_handler);
   window_single_click_subscribe(BUTTON_ID_DOWN, screen_handler);
   window_long_click_subscribe(BUTTON_ID_UP, HOLD_MS, zoom_handler, NULL);
@@ -1193,6 +1322,7 @@ static void apply_settings(DictionaryIterator *iter) {
     // The activity can't change under one in progress.
     .mode = s.started ? s_settings.mode : mode,
     .modes = modes,
+    .forwards_up = dict_find(iter, SET_FORWARDS_UP_KEY)->value->int32,
   };
   bool ok = mode >= 0 && mode < MODE_COUNT && modes > 0 && modes < (1 << MODE_COUNT) && (modes & (1 << mode)) &&
             overlay >= 0 && overlay <= OVERLAY_CORNERS && max_hr >= 100 && max_hr <= 250 &&
@@ -1226,17 +1356,15 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
   if (s.summary) return;
   Tuple *t;
   if (dict_find(iter, SET_MILES_KEY)) apply_settings(iter);
-  // A workout is the watch's own; the companion's run state doesn't apply.
-  bool workout = s_settings.mode == MODE_WORKOUT;
   // Run started or stopped from the phone app.
-  if (!workout && dict_find(iter, CO_RUN_STARTED) && !s.started) {
+  if (dict_find(iter, CO_RUN_STARTED) && !s.started) {
     s.picking = false;
     s.started = true;
     s.running = true;
     show_indicator();
     vibes_short_pulse();
   }
-  if (!workout && dict_find(iter, CO_RUN_STOPPED) && s.started) {
+  if (dict_find(iter, CO_RUN_STOPPED) && s.started) {
     end_run();
     return;
   }
@@ -1296,7 +1424,7 @@ static void inbox_dropped(AppMessageResult reason, void *context) {
 // Dragging the map moves the shown image under the finger; on lift the phone
 // redraws around the new centre.
 static void touch_handler(const TouchEvent *event, void *context) {
-  if (s.picking || !showing_map() || s.summary || paused()) return;
+  if (s.picking || !showing_map() || s.summary || paused() || s.touch_locked) return;
   static GPoint start;
   switch (event->type) {
     case TouchEvent_Touchdown:
@@ -1387,6 +1515,7 @@ int main(void) {
   }
   s.map_page = true;
   s.zoom = 16;
+  s.touch_locked = true;
   // Open on the activity list unless an activity is already under way.
   s.picking = !s.started;
   s.pick = s_settings.mode;
@@ -1394,7 +1523,6 @@ int main(void) {
   s_back = gbitmap_create_blank(GSize(MAP_W, MAP_H), GBitmapFormat8Bit);
   s_arrow = gpath_create(&ARROW_INFO);
   s_play = gpath_create(&PLAY_INFO);
-  s_heart = gpath_create(&HEART_INFO);
   int steps = (int)health_service_sum_today(HealthMetricStepCount);
   for (int i = 0; i < CADENCE_WINDOW_S; i++) s.steps[i] = steps;
 
@@ -1424,7 +1552,6 @@ int main(void) {
   window_destroy(s_window);
   gpath_destroy(s_arrow);
   gpath_destroy(s_play);
-  gpath_destroy(s_heart);
   gbitmap_destroy(s_back);
   gbitmap_destroy(s_front);
 }

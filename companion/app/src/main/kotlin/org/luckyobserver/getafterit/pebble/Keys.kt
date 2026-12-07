@@ -21,6 +21,8 @@ object Keys {
     const val MODE:         UInt = 6u    // activity picked on the watch (MODE_RUN etc.)
     const val HELLO:        UInt = 7u    // watchapp ready to receive; reply with syncWatch
     const val PAUSED:       UInt = 8u    // 1 while the run is paused; on every watch message during a run
+    const val WATCH_HR:     UInt = 10u   // wrist sensor heart rate, every 5 s while recording without a strap
+    const val FORWARDS_UP:  UInt = 11u   // 1 for forwards up, flipped on the watch's paused screen
 
     // Companion → Watch
     const val RUN_STARTED:  UInt = 110u
@@ -53,4 +55,5 @@ object Keys {
     const val SET_MODE:       UInt = 146u
     const val SET_STATS_SLOTS: UInt = 147u  // Run: 3 screens x 6 Stat values
     const val SET_MODES:      UInt = 150u  // bit per activity: the ones the watch cycles through
+    const val SET_FORWARDS_UP: UInt = 151u
 }

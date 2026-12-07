@@ -1,5 +1,6 @@
 package org.luckyobserver.getafterit.pebble
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -11,16 +12,21 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.location.Location
+import android.location.LocationManager
 import android.os.Build
+import android.os.CancellationSignal
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import io.rebble.pebblekit2.client.BasePebbleListenerService
 import io.rebble.pebblekit2.common.model.PebbleDictionary
 import io.rebble.pebblekit2.common.model.PebbleDictionaryItem
 import io.rebble.pebblekit2.common.model.ReceiveResult
 import io.rebble.pebblekit2.common.model.WatchIdentifier
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -28,6 +34,7 @@ import kotlinx.coroutines.withContext
 import org.luckyobserver.getafterit.MainActivity
 import org.luckyobserver.getafterit.R
 import org.luckyobserver.getafterit.cdm.CdmManager
+import org.luckyobserver.getafterit.course.LatLon
 import org.luckyobserver.getafterit.hr.HeartRateStrap
 import org.luckyobserver.getafterit.hr.StrapStore
 import org.luckyobserver.getafterit.map.MapSession
@@ -198,21 +205,75 @@ class PebbleListenerService : BasePebbleListenerService() {
 
     // === Recording ===
 
-    /** Foreground, GPS, barometer and strap on for the run in progress. */
+    /** Foreground, GPS, barometer and strap on for the activity in progress. */
     private fun startRecording() {
         startForegroundService(Intent(this, PebbleListenerService::class.java).setAction(ACTION_FOREGROUND))
         barometer?.let { sensors.registerListener(baroListener, it, SensorManager.SENSOR_DELAY_NORMAL) }
         updateMap()
         updateStrap()
+        if (SettingsStore.get(this).mode == MODE_WORKOUT) startWorkout()
     }
 
     private fun onFix(loc: Location, speedMps: Double?) {
         if (!RunSession.active(this) || RunSession.paused(this)) return
         recorder.add(
             loc.time, loc.latitude, loc.longitude, speedMps,
-            if (loc.hasAltitude()) loc.altitude else null, baroAltM, currentStrapBpm(),
+            if (loc.hasAltitude()) loc.altitude else null, baroAltM, currentHr(),
         )
     }
+
+    // A workout has no route: it records heart rate every WORKOUT_SAMPLE_MS, every
+    // sample at the place it started, so the GPX is a stationary track.
+    private var workoutJob: Job? = null
+    @Volatile private var workoutAt: LatLon? = null
+
+    private fun startWorkout() {
+        workoutAt = recorder.lastPosition()  // a workout resumed after a restart keeps its place
+        if (workoutAt == null) locateWorkout()
+        workoutJob = coroutineScope.launch(Dispatchers.IO) {
+            val waiting = mutableListOf<Pair<Long, Int?>>()  // samples taken before the place is known
+            while (isActive) {
+                delay(WORKOUT_SAMPLE_MS)
+                if (RunSession.paused(this@PebbleListenerService)) continue
+                waiting += System.currentTimeMillis() to currentHr()
+                val at = workoutAt ?: continue
+                for ((time, hr) in waiting) recorder.add(time, at.lat, at.lon, null, null, null, hr)
+                waiting.clear()
+            }
+        }
+    }
+
+    private fun stopWorkout() {
+        workoutJob?.cancel()
+        workoutJob = null
+        workoutAt = null
+    }
+
+    /** Where the workout started: a fresh GPS fix, or the last known place when none comes (indoors). */
+    @SuppressLint("MissingPermission")  // the setup screen gets location before anything can start
+    private fun locateWorkout() {
+        val lm = getSystemService(LocationManager::class.java)
+        LocationManagerCompat.getCurrentLocation(
+            lm, LocationManager.GPS_PROVIDER, null as CancellationSignal?, ContextCompat.getMainExecutor(this),
+        ) { fix: Location? ->
+            val loc = fix ?: lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                ?: lm.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER)
+            if (loc == null) {
+                Log.w(TAG, "no location for the workout; its heart rate isn't recorded")
+                coroutineScope.launch { PebbleMessenger.sendError(this@PebbleListenerService, "No location for workout") }
+            } else {
+                workoutAt = LatLon(loc.latitude, loc.longitude)
+            }
+        }
+    }
+
+    // The wrist sensor's heart rate, sent by the watch while it has no strap reading.
+    @Volatile private var watchBpm: Int? = null
+    @Volatile private var watchAt = 0L
+
+    /** Heart rate to record: the strap's when fresh, else the watch's. */
+    private fun currentHr(): Int? =
+        currentStrapBpm() ?: watchBpm.takeIf { SystemClock.elapsedRealtime() - watchAt <= WATCH_HR_FRESH_MS }
 
     // Live heart rate straight from the paired chest strap.
     private val strap by lazy { HeartRateStrap(this, ::onStrapBpm) }
@@ -247,21 +308,40 @@ class PebbleListenerService : BasePebbleListenerService() {
     }
 
     /** Filtered GPS speed as pace, or null when stopped or the GPS has gone quiet. */
+    private val recentTotals = ArrayDeque<RunRecorder.Totals>()
+
     private fun currentPaceSecPerKm(): Int? {
         val reading = LiveRun.speed
         if (reading.speedMps == null || SystemClock.elapsedRealtime() - reading.atMs > PACE_STALE_MS) return null
         return (1000 / reading.speedMps).roundToInt().coerceAtMost(TrackStats.MAX_PACE_SEC_PER_KM)
     }
 
+    /**
+     * Pace over the last [RECENT_PACE_MS] of moving time, or null when stopped: on a hike
+     * the moment-to-moment pace swings too much to tell how far you're getting.
+     * Only the metrics loop touches [recentTotals].
+     */
+    private fun recentPaceSecPerKm(t: RunRecorder.Totals): Int? {
+        if (t.movingMs < (recentTotals.lastOrNull()?.movingMs ?: 0)) recentTotals.clear()  // a new run
+        if (t.movingMs != recentTotals.lastOrNull()?.movingMs) recentTotals.addLast(t)
+        while (t.movingMs - recentTotals.first().movingMs > RECENT_PACE_MS) recentTotals.removeFirst()
+        val from = recentTotals.first()
+        val m = t.distM - from.distM
+        if (currentPaceSecPerKm() == null || m < RECENT_PACE_MIN_M) return null
+        return ((t.movingMs - from.movingMs) / m).roundToInt().coerceAtMost(TrackStats.MAX_PACE_SEC_PER_KM)
+    }
+
     private fun pushMetrics() {
-        val pace = currentPaceSecPerKm()
         val t = recorder.totals()
+        val pace = if (activityId(SettingsStore.get(this).mode) == "hiking") recentPaceSecPerKm(t) else currentPaceSecPerKm()
         val timeSec = t.movingMs / 1000
         val distM = t.distM.roundToLong()
         val gainM = t.gainM.roundToLong()
         val lossM = t.lossM.roundToLong()
         val strapHr = currentStrapBpm()
-        LiveRun.stats.value = LiveRun.Stats(timeSec, distM, pace, gainM, lossM, strapHr, System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        val elapsedS = (now - (RunSession.startedAt(this) ?: now)) / 1000
+        LiveRun.stats.value = LiveRun.Stats(timeSec, distM, pace, gainM, lossM, elapsedS, currentHr(), t.avgHr, now)
         coroutineScope.launch {
             PebbleMessenger.sendMetrics(
                 context = this@PebbleListenerService,
@@ -297,15 +377,24 @@ class PebbleListenerService : BasePebbleListenerService() {
         }
         data[Keys.ZOOM]?.let { mapSession.setView(it.asInt(), data[Keys.SCROLL_X]?.asInt() ?: 0, data[Keys.SCROLL_Y]?.asInt() ?: 0) }
         data[Keys.MODE]?.let {
-            SettingsStore.save(this, SettingsStore.get(this).copy(mode = it.asInt()))
-            updateMap()
+            val settings = SettingsStore.get(this)
+            if (it.asInt() != settings.mode) {
+                SettingsStore.save(this, settings.copy(mode = it.asInt()))
+                updateMap()
+            }
         }
         data[Keys.PAUSED]?.let { setPaused(it.asInt() == 1) }
+        data[Keys.FORWARDS_UP]?.let { SettingsStore.save(this, SettingsStore.get(this).copy(forwardsUp = it.asInt() == 1)) }
+        data[Keys.WATCH_HR]?.let {
+            watchBpm = it.asInt()
+            watchAt = SystemClock.elapsedRealtime()
+        }
         if (data.containsKey(Keys.HELLO)) coroutineScope.launch(Dispatchers.IO) { syncWatch() }
         return when {
             data.containsKey(Keys.CMD_START) -> handleStart()
             data.containsKey(Keys.CMD_STOP)  -> handleStop()
-            data.containsKey(Keys.ZOOM) || data.containsKey(Keys.MODE) -> ReceiveResult.Ack
+            data.containsKey(Keys.ZOOM) || data.containsKey(Keys.MODE) || data.containsKey(Keys.WATCH_HR) ||
+                data.containsKey(Keys.FORWARDS_UP) -> ReceiveResult.Ack
             else -> {
                 Log.d(TAG, "Unknown keys in inbox: ${data.keys}")
                 ReceiveResult.Nack
@@ -353,6 +442,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             }
             Log.d(TAG, "run stopped, saved to ${saved?.name}")
             RunSession.clear(this)
+            stopWorkout()
             LiveRun.stats.value = null
             sensors.unregisterListener(baroListener)
             dropForeground()
@@ -413,7 +503,12 @@ class PebbleListenerService : BasePebbleListenerService() {
         private const val NOTIF_ID_RECORDING = 1001
 
         private const val STRAP_HR_FRESH_MS = 15_000L
+        // The watch sends its reading every 5 s.
+        private const val WATCH_HR_FRESH_MS = 15_000L
+        private const val WORKOUT_SAMPLE_MS = 5_000L
         private const val PACE_STALE_MS = 10_000L
+        private const val RECENT_PACE_MS = 120_000L
+        private const val RECENT_PACE_MIN_M = 10.0
         // Low-pass on pressure readings (a few a second): a time constant of a few seconds.
         private const val BARO_SMOOTHING = 0.05
     }

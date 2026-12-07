@@ -14,9 +14,25 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -25,6 +41,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
@@ -43,6 +61,7 @@ import java.io.IOException
 import java.time.format.DateTimeParseException
 import org.luckyobserver.getafterit.cdm.CdmManager
 import org.luckyobserver.getafterit.course.CourseStore
+import org.luckyobserver.getafterit.course.parseGpx
 import org.luckyobserver.getafterit.hr.StrapStore
 import org.luckyobserver.getafterit.ui.StrapState
 import org.luckyobserver.getafterit.map.OfflineMap
@@ -59,8 +78,11 @@ import org.luckyobserver.getafterit.pebble.PebbleMessenger
 import org.luckyobserver.getafterit.pebble.RunSession
 import org.luckyobserver.getafterit.pebble.LiveRun
 import org.luckyobserver.getafterit.ui.HistoryScreen
-import org.luckyobserver.getafterit.ui.ReadyScreen
-import org.luckyobserver.getafterit.ui.RunningScreen
+import org.luckyobserver.getafterit.ui.AppTheme
+import org.luckyobserver.getafterit.ui.OverflowMenu
+import org.luckyobserver.getafterit.ui.RecordingScreen
+import org.luckyobserver.getafterit.ui.RoutesScreen
+import org.luckyobserver.getafterit.ui.StartScreen
 import org.luckyobserver.getafterit.ui.SetupItem
 import org.luckyobserver.getafterit.ui.SetupScreen
 
@@ -79,9 +101,15 @@ class MainActivity : ComponentActivity() {
 
     private var course by mutableStateOf<CourseStore.Saved?>(null)
     private var showSettings by mutableStateOf(false)
-    /** The History screen's runs while it's open, else null. */
-    private var history by mutableStateOf<List<RunSummary>?>(null)
-    private var importStatus by mutableStateOf<String?>(null)
+    private var tab by mutableStateOf(Tab.START)
+    private var history by mutableStateOf<List<RunSummary>>(emptyList())
+    /** Files the last import couldn't read, one per line; null when it read them all. */
+    private var importProblems by mutableStateOf<String?>(null)
+    private var routes by mutableStateOf<List<CourseStore.Saved>>(emptyList())
+    /** Routes and activity files deleted while their Undo is still offered. */
+    private var hiddenRoutes by mutableStateOf(setOf<String>())
+    private var hiddenRuns by mutableStateOf(setOf<String>())
+    private val snackbar = SnackbarHostState()
 
     // Bumped whenever permissions may have changed, so the setup list recomputes.
     private var permissionCheck by mutableStateOf(0)
@@ -153,9 +181,8 @@ class MainActivity : ComponentActivity() {
 
     // The files come from the user, so a bad one is reported on screen rather than crashing.
     private fun importRuns(uris: List<Uri>) {
-        importStatus = "Importing…"
         lifecycleScope.launch {
-            importStatus = withContext(Dispatchers.IO) {
+            val (summary, problems) = withContext(Dispatchers.IO) {
                 var added = 0
                 var skipped = 0
                 val problems = mutableListOf<String>()
@@ -175,9 +202,58 @@ class MainActivity : ComponentActivity() {
                         problems += "$name has a time it can't read: ${e.parsedString}"
                     }
                 }
-                (listOf("Imported $added, skipped $skipped already here.") + problems).joinToString("\n")
+                "Imported $added, skipped $skipped already here." to problems.joinToString("\n").ifEmpty { null }
             }
-            history = withContext(Dispatchers.IO) { RunLibrary.all(this@MainActivity) }
+            importProblems = problems
+            refreshHistory()
+            snackbar.showSnackbar(summary)
+        }
+    }
+
+    private suspend fun refreshHistory() {
+        history = withContext(Dispatchers.IO) { RunLibrary.all(this@MainActivity) }
+    }
+
+    private suspend fun refreshRoutes() {
+        routes = withContext(Dispatchers.IO) { CourseStore.library(this@MainActivity) }
+    }
+
+    private fun selectTab(t: Tab) {
+        tab = t
+        lifecycleScope.launch {
+            when (t) {
+                Tab.ROUTES -> refreshRoutes()
+                Tab.HISTORY -> refreshHistory()
+                Tab.START -> {}
+            }
+        }
+    }
+
+    /** Says [what] was deleted and offers Undo; true if the snackbar went without Undo, so the delete stands. */
+    private suspend fun deleteStands(what: String): Boolean =
+        snackbar.showSnackbar("Deleted $what", actionLabel = "Undo", duration = SnackbarDuration.Short) != SnackbarResult.ActionPerformed
+
+    /** Hides the route at once and deletes it unless Undo is tapped. */
+    private fun deleteRoute(name: String) {
+        hiddenRoutes = hiddenRoutes + name
+        lifecycleScope.launch {
+            if (deleteStands(name)) {
+                withContext(Dispatchers.IO) { CourseStore.delete(this@MainActivity, name) }
+                course = CourseStore.get(this@MainActivity)
+                refreshRoutes()
+            }
+            hiddenRoutes = hiddenRoutes - name
+        }
+    }
+
+    private fun deleteRun(run: RunSummary) {
+        hiddenRuns = hiddenRuns + run.file
+        lifecycleScope.launch {
+            if (deleteStands(run.title)) {
+                withContext(Dispatchers.IO) { RunLibrary.delete(this@MainActivity, run.file) }
+                refreshHistory()
+            }
+            hiddenRuns = hiddenRuns - run.file
         }
     }
 
@@ -280,7 +356,7 @@ class MainActivity : ComponentActivity() {
         handleCourseIntent(intent)
 
         setContent {
-            MaterialTheme {
+            AppTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     AppContent()
                 }
@@ -362,6 +438,7 @@ class MainActivity : ComponentActivity() {
             courseError = "Not a GPX file: ${e.message}"
         }
         course = CourseStore.get(this)
+        lifecycleScope.launch { refreshRoutes() }
     }
 
     private fun isGranted(permission: String): Boolean =
@@ -398,6 +475,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun AppContent() {
         val stats by LiveRun.stats.collectAsState()
@@ -408,7 +486,7 @@ class MainActivity : ComponentActivity() {
         // 1 Hz tick to keep [runActive] in sync with [RunSession] while
         // MainActivity is foreground. RunSession is a @Volatile singleton and
         // not Compose-observable on its own; this is the cheapest way to flip
-        // between the Ready and Running screens when the watch starts or stops a run.
+        // between the Start and Recording screens when the watch starts or stops a run.
         LaunchedEffect(Unit) {
             var tick = 0
             while (true) {
@@ -425,7 +503,6 @@ class MainActivity : ComponentActivity() {
         val miles = SettingsStore.get(this).miles
 
         if (showSettings) {
-            BackHandler { showSettings = false }
             SettingsScreen(
                 initial = SettingsStore.get(this),
                 offline = OfflineMapState(
@@ -449,27 +526,18 @@ class MainActivity : ComponentActivity() {
                         settingsChanged()
                     },
                 ),
-                onSave = { saved ->
+                onChange = { saved ->
                     SettingsStore.save(this, saved)
+                    mode = saved.mode
                     lifecycleScope.launch { PebbleMessenger.send(this@MainActivity, saved.toWatch()) }
                     settingsChanged()
-                    showSettings = false
                 },
-                onCancel = { showSettings = false },
+                onBack = { showSettings = false },
             )
-        } else if (history != null) {
-            BackHandler { history = null }
-            HistoryScreen(
-                runs = history.orEmpty(),
-                miles = miles,
-                importStatus = importStatus,
-                onImportFiles = { importRunsLauncher.launch(arrayOf("*/*")) },
-                onImportFolder = { importFolderLauncher.launch(null) },
-                onOpenRun = ::shareRun,
-                onBack = { history = null },
-            )
-        } else if (runActive) {
-            RunningScreen(
+            return
+        }
+        if (runActive) {
+            RecordingScreen(
                 stats = stats,
                 remainingM = remainingM,
                 course = course,
@@ -477,40 +545,106 @@ class MainActivity : ComponentActivity() {
                 nowMs = nowMs,
                 miles = miles,
                 paused = runPaused,
-                hiking = activityId(mode) == "hiking",
+                activity = activityId(mode),
                 onStop = ::onStopTapped,
                 onSettings = { showSettings = true },
             )
-        } else if (missing.isNotEmpty()) {
-            SetupScreen(missing)
-        } else {
-            ReadyScreen(
-                mode = mode,
-                enabledModes = MODE_NAMES.indices.filter { SettingsStore.get(this).modeEnabled(it) },
-                onModePicked = ::onModePicked,
-                watchConnected = pebbleConnected,
-                course = course,
-                courseError = courseError,
-                miles = miles,
-                onLoadCourse = { openCourseLauncher.launch(arrayOf("*/*")) },
-                onClearCourse = {
-                    CourseStore.clear(this)
-                    course = null
-                    courseError = null
-                },
-                savedCourses = { CourseStore.library(this) },
-                onPickCourse = {
-                    CourseStore.pick(this, it)
-                    course = CourseStore.get(this)
-                    courseError = null
-                },
-                onHistory = {
-                    importStatus = null
-                    lifecycleScope.launch { history = withContext(Dispatchers.IO) { RunLibrary.all(this@MainActivity) } }
-                },
-                onStart = ::onStartTapped,
-                onSettings = { showSettings = true },
-            )
+            return
+        }
+
+        BackHandler(enabled = missing.isEmpty() && tab != Tab.START) { selectTab(Tab.START) }
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text(if (missing.isNotEmpty()) "Set up Get After It" else tab.title) },
+                    navigationIcon = {
+                        if (missing.isNotEmpty() || tab == Tab.START) {
+                            Image(painterResource(R.drawable.ic_logo), null, modifier = Modifier.padding(horizontal = 12.dp).size(36.dp))
+                        }
+                    },
+                    actions = {
+                        if (missing.isEmpty() && tab == Tab.ROUTES) {
+                            IconButton(onClick = { openCourseLauncher.launch(arrayOf("*/*")) }) {
+                                Icon(painterResource(R.drawable.ic_add), "Import GPX")
+                            }
+                        }
+                        if (missing.isEmpty() && tab == Tab.HISTORY) {
+                            OverflowMenu("Import", listOf(
+                                "Import folder" to { importFolderLauncher.launch(null) },
+                                "Import files" to { importRunsLauncher.launch(arrayOf("*/*")) },
+                            ))
+                        }
+                        IconButton(onClick = { showSettings = true }) { Icon(painterResource(R.drawable.ic_settings), "Settings") }
+                    },
+                )
+            },
+            bottomBar = {
+                if (missing.isEmpty()) NavigationBar {
+                    for (t in Tab.entries) {
+                        NavigationBarItem(
+                            selected = t == tab,
+                            onClick = { selectTab(t) },
+                            icon = { Icon(painterResource(t.icon), null) },
+                            label = { Text(t.title) },
+                        )
+                    }
+                }
+            },
+            snackbarHost = { SnackbarHost(snackbar) },
+        ) { padding ->
+            val content = Modifier.padding(padding).consumeWindowInsets(padding)
+            if (missing.isNotEmpty()) {
+                SetupScreen(missing, content)
+                return@Scaffold
+            }
+            when (tab) {
+                Tab.START -> StartScreen(
+                    mode = mode,
+                    enabledModes = MODE_NAMES.indices.filter { SettingsStore.get(this).modeEnabled(it) },
+                    onModePicked = ::onModePicked,
+                    watchConnected = pebbleConnected,
+                    course = course,
+                    courseError = courseError,
+                    miles = miles,
+                    savedRoutes = { CourseStore.library(this) },
+                    onPickRoute = {
+                        CourseStore.pick(this, it)
+                        course = CourseStore.get(this)
+                        courseError = null
+                    },
+                    onImportRoute = { openCourseLauncher.launch(arrayOf("*/*")) },
+                    onStart = ::onStartTapped,
+                    modifier = content,
+                )
+                Tab.ROUTES -> RoutesScreen(
+                    routes = routes.filter { it.name !in hiddenRoutes },
+                    loaded = course?.name,
+                    miles = miles,
+                    onImport = { openCourseLauncher.launch(arrayOf("*/*")) },
+                    onUse = {
+                        CourseStore.pick(this, it)
+                        course = CourseStore.get(this)
+                        courseError = null
+                    },
+                    onRename = { from, to ->
+                        CourseStore.rename(this, from, to)
+                        course = CourseStore.get(this)
+                        lifecycleScope.launch { refreshRoutes() }
+                    },
+                    onDelete = ::deleteRoute,
+                    modifier = content,
+                )
+                Tab.HISTORY -> HistoryScreen(
+                    runs = history.filter { it.file !in hiddenRuns },
+                    miles = miles,
+                    importProblems = importProblems,
+                    onImportFolder = { importFolderLauncher.launch(null) },
+                    onShareRun = ::shareRun,
+                    onSaveAsRoute = ::saveAsRoute,
+                    onDelete = ::deleteRun,
+                    modifier = content,
+                )
+            }
         }
     }
 
@@ -532,6 +666,22 @@ class MainActivity : ComponentActivity() {
         startActivity(Intent.createChooser(send, run.title))
     }
 
+    /** Adds a recorded activity's track to the saved routes, to follow later. */
+    private fun saveAsRoute(run: RunSummary) {
+        lifecycleScope.launch {
+            val message = withContext(Dispatchers.IO) {
+                try {
+                    val points = File(RunLibrary.dir(this@MainActivity), run.file).inputStream().use { parseGpx(it) }
+                    CourseStore.save(this@MainActivity, run.title, points)
+                    "Saved ${run.title} to the saved routes."
+                } catch (e: IllegalArgumentException) {
+                    "Can't save ${run.title} as a route: ${e.message}"
+                }
+            }
+            snackbar.showSnackbar(message)
+        }
+    }
+
     /** Stops through the service so it also leaves the foreground and forgets the run. */
     private fun onStopTapped() {
         Log.d(TAG, "Stop Run → PebbleListenerService.ACTION_STOP")
@@ -542,6 +692,12 @@ class MainActivity : ComponentActivity() {
     private fun refreshRunState() {
         runActive = RunSession.active(this)
         runPaused = RunSession.paused(this)
+    }
+
+    private enum class Tab(val title: String, val icon: Int) {
+        START("Start", R.drawable.ic_play_circle),
+        ROUTES("Routes", R.drawable.ic_route),
+        HISTORY("History", R.drawable.ic_history),
     }
 
     companion object {

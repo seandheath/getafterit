@@ -24,6 +24,7 @@ import org.luckyobserver.getafterit.pebble.Keys
 import org.luckyobserver.getafterit.pebble.LiveRun
 import org.luckyobserver.getafterit.pebble.PebbleMessenger
 import org.luckyobserver.getafterit.pebble.RunSession
+import org.luckyobserver.getafterit.settings.activityId
 import org.luckyobserver.getafterit.settings.followsCourse
 import org.luckyobserver.getafterit.settings.showsMap
 import org.luckyobserver.getafterit.settings.SettingsStore
@@ -112,7 +113,8 @@ class MapSession(
         val fix = LatLon(loc.latitude, loc.longitude)
         lastFix = fix
         val atMs = loc.elapsedRealtimeNanos / 1_000_000
-        val speed = paceFilter.onFix(atMs, if (loc.hasSpeed()) loc.speed else null, loc.accuracy)
+        val stoppedMps = if (activityId(SettingsStore.get(context).mode) == "hiking") PaceFilter.HIKING_STOPPED_MPS else PaceFilter.STOPPED_MPS
+        val speed = paceFilter.onFix(atMs, if (loc.hasSpeed()) loc.speed else null, loc.accuracy, stoppedMps)
         LiveRun.speed = LiveRun.Speed(speed, atMs)
         onRunFix(loc, speed)
         if (loc.hasBearing() && loc.speed > MOVING_SPEED_MPS) heading = loc.bearing.toDouble()

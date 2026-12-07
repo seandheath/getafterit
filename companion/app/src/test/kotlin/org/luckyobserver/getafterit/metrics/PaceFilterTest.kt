@@ -45,6 +45,19 @@ class PaceFilterTest {
         assertEquals(3.2, f.feed(listOf(3.2f, 3.2f), from = 14)!!, 1e-6)
     }
 
+    @Test fun hikingStopLineIsLower() {
+        var run: Double? = 0.0
+        var hike: Double? = null
+        val f = PaceFilter()
+        val g = PaceFilter()
+        for (i in 1..5) {
+            run = f.onFix(i * 1000L, 0.4f, 5f)
+            hike = g.onFix(i * 1000L, 0.4f, 5f, PaceFilter.HIKING_STOPPED_MPS)
+        }
+        assertNull(run)
+        assertEquals(0.4, hike!!, 1e-6)
+    }
+
     @Test fun ignoresInaccurateAndImplausibleFixes() {
         val f = PaceFilter()
         f.feed(List(5) { 3f })

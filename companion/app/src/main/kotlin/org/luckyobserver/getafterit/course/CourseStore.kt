@@ -38,8 +38,8 @@ object CourseStore {
     private fun libraryFile(context: Context, name: String) =
         File(File(context.filesDir, LIBRARY).apply { mkdirs() }, name.replace(Regex("[^A-Za-z0-9 ._-]"), "_") + ".txt")
 
-    /** Names of every course opened, newest first. */
-    fun library(context: Context): List<String> {
+    /** Every course opened, newest first. */
+    fun library(context: Context): List<Saved> {
         // A course loaded before the library existed joins it.
         get(context)?.let { current ->
             val copy = libraryFile(context, current.name)
@@ -47,7 +47,7 @@ object CourseStore {
         }
         return File(context.filesDir, LIBRARY).listFiles()!!
             .sortedByDescending { it.lastModified() }
-            .map { it.useLines { lines -> lines.first() } }
+            .map { read(it) }
     }
 
     /** Makes the library course [name] the course. */
@@ -60,13 +60,28 @@ object CourseStore {
 
     /** Parses the GPX at [uri] and makes it the course. Throws if it isn't a usable GPX. */
     fun load(context: Context, uri: Uri) {
-        val points = context.contentResolver.openInputStream(uri)!!.use { parseGpx(it) }
         val name = displayName(context, uri)
-        val text = (listOf(name) + points.map { "${it.lat},${it.lon}" }).joinToString("\n")
-        File(context.filesDir, FILE).writeText(text)
-        libraryFile(context, name).writeText(text)
-        cached = Saved(name, Course(points))
-        loaded = true
+        save(context, name, context.contentResolver.openInputStream(uri)!!.use { parseGpx(it) })
+        pick(context, name)
+    }
+
+    /** Adds [points] to the library as [name], replacing a course of that name. */
+    fun save(context: Context, name: String, points: List<LatLon>) {
+        libraryFile(context, name).writeText((listOf(name) + points.map { "${it.lat},${it.lon}" }).joinToString("\n"))
+    }
+
+    fun rename(context: Context, from: String, to: String) {
+        val old = libraryFile(context, from)
+        val new = libraryFile(context, to)
+        new.writeText((listOf(to) + old.readLines().drop(1)).joinToString("\n"))
+        if (new != old) old.delete()  // names differing only in characters a file name can't hold share a file
+        if (get(context)?.name == from) pick(context, to)
+    }
+
+    /** Removes [name] from the library, and unloads it if it's the course. */
+    fun delete(context: Context, name: String) {
+        libraryFile(context, name).delete()
+        if (get(context)?.name == name) clear(context)
     }
 
     fun clear(context: Context) {
@@ -80,5 +95,5 @@ object CourseStore {
             ?.use { if (it.moveToFirst()) it.getString(0) else null }
             ?.removeSuffix(".gpx")
             ?: uri.lastPathSegment
-            ?: "Course"
+            ?: "Route"
 }

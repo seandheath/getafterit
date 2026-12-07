@@ -31,16 +31,16 @@ class PaceFilter(
 
     /**
      * Feeds one fix; returns the filtered speed in m/s, or null when stopped.
-     * Fixes that can't be trusted leave the current value unchanged.
+     * Fixes that can't be trusted leave the current value unchanged; below [stoppedMps] counts as stopped.
      */
-    fun onFix(timeMs: Long, speedMps: Float?, accuracyM: Float): Double? {
+    fun onFix(timeMs: Long, speedMps: Float?, accuracyM: Float, stoppedMps: Double = STOPPED_MPS): Double? {
         if (speedMps == null || accuracyM > MAX_ACCURACY_M || speedMps > MAX_SPEED_MPS || timeMs <= lastMs) {
             return speed
         }
         recent.addLast(speedMps.toDouble())
         if (recent.size > MEDIAN_OF) recent.removeFirst()
         val x = recent.sorted()[recent.size / 2]
-        if (x < STOPPED_MPS) {
+        if (x < stoppedMps) {
             // Stopped: forget the history so the first fix after resuming shows straight away.
             speed = null
             dSpeed = 0.0
@@ -68,5 +68,7 @@ class PaceFilter(
         private const val TRUST_LESS_ACCURACY_M = 15f
         private const val MAX_SPEED_MPS = 7f   // about 2:23/km, beyond trail running
         const val STOPPED_MPS = 0.5           // about 33 min/km
+        /** Steep climbs are slower than a run's slowest walk; just above the 3600 sec/km pace cap. */
+        const val HIKING_STOPPED_MPS = 0.3
     }
 }
