@@ -2,6 +2,10 @@
 
 <h1 align="center">Get After It</h1>
 
+> [!WARNING]
+> Get After It is in alpha. Expect bugs and changes from one release to the next, and
+> share or back up the GPX files of activities you want to keep.
+
 An open source run, hike, ski and workout tracker for the Pebble Time 2, with an Android companion
 app that records your activities, draws a live map on the watch and keeps your
 history on the phone. No account and no cloud: everything stays on your phone.

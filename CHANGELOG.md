@@ -1,5 +1,13 @@
 # Changelog
 
+## release-0.3.4 (2026-12-08)
+
+- Updated all README screenshots so the app is shown in its latest state.
+- Improved the screenshot process so watch emulator sessions are closed automatically when finished.
+- Made screenshot generation faster and more reliable, with emulators starting while data is seeded and watch screens reset cleanly between activities.
+- Ensured elapsed time and heart-rate values in the screenshots read correctly.
+- Noted in the README that the app is currently in alpha.
+
 ## release-0.3.3 (2026-12-08)
 
 - Released version 0.3.3.

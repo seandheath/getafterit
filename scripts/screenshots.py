@@ -1,4 +1,5 @@
-"""README screenshots, retaken from scratch: `make screenshots`.
+"""README screenshots, retaken from scratch: `make screenshots`, or only some with
+`make screenshots SHOTS="watch-map phone-history"` (the names in PHONE and WATCH, without .png).
 
 Seeds the phone app with made-up but plausible data (runs around the Central Park Reservoir since
 mid-September, a ski day at Arapahoe Basin, the reservoir route), drives the dev shell's test phone
@@ -7,6 +8,7 @@ the emery emulator for the watch screens. Map, elevation and tile downloads are 
 ~/.cache/getafterit-screenshots. Runs under pebble-env, whose venv has libpebble2 and Pillow.
 """
 import heapq, io, json, math, os, random, re, subprocess, sys, tarfile, time, urllib.error, urllib.parse, urllib.request, uuid
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -15,6 +17,14 @@ from PIL import Image
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "docs", "screenshots")
 CACHE = os.path.expanduser("~/.cache/getafterit-screenshots")
+PHONE = ["phone-start", "phone-settings", "phone-watch-screens", "phone-history", "phone-activity", "phone-ski-history",
+         "phone-ski-activity", "phone-ski-runs", "phone-ski-recording", "phone-recording"]
+WATCH = ["watch-picker", "watch-map", "watch-stats", "watch-workout", "watch-ski"]
+CHOSEN = set(PHONE + WATCH)  # main narrows it to the names asked for
+
+
+def wanted(*names):
+    return any(n.removesuffix(".png") in CHOSEN for n in names)
 APK = os.path.join(ROOT, "companion/app/build/outputs/apk/debug/app-debug.apk")
 PBW = os.path.join(ROOT, "build/getafterit.pbw")
 PKG = "org.luckyobserver.getafterit.debug"
@@ -298,6 +308,8 @@ def scroll_to(text, y=300, n=0):
 
 
 def shot(name, crop=None):
+    if not wanted(name):
+        return
     img = Image.open(io.BytesIO(adb("exec-out", "screencap", "-p")))
     if crop:
         img = img.crop((0, crop[0], img.width, crop[1]))
@@ -389,8 +401,8 @@ def live(activity, earlier, stream, shot_name):
     run_as(f"rm files/run.csv && sed -i /run_started_at/d {prefs}")
 
 
-def phone(data, res, streams):
-    proc = start_phone()
+def phone(data, res, streams, prefs):
+    """The phone's screenshots; [prefs] gets the app's settings as soon as they're saved, for the watch."""
     prepare_phone(data)
     fix(*res.route[0], ele[res.route[0]], None)
     zone("America/New_York")
@@ -400,6 +412,9 @@ def phone(data, res, streams):
     top = find("Activity")[1] - 50
     bottom = find("Or pick the activity on the watch and hold Select.")[1] + 50
     shot("phone-start.png", crop=(top, bottom))  # below the "Watch not connected" banner
+    prefs.set_result(run_as("cat shared_prefs/getafterit.xml").decode())  # picking the route saved them
+    if not wanted(*PHONE[1:]):
+        return
 
     tap("Settings")
     shot("phone-settings.png")
@@ -426,19 +441,16 @@ def phone(data, res, streams):
     shot("phone-ski-history.png")
     tap("A-Basin day", wait=8)
     shot("phone-ski-activity.png")
-    scroll_to("Run 1 · .*", y=250)  # the list's first run; "Runs" is also a figure at the top
+    scroll_to("Run 1 · .*", y=450)  # the list's first run, clear of the top bar; "Runs" is also a figure at the top
     shot("phone-ski-runs.png")
     back()
     earlier, stream = streams["ski"]
-    live("skiing", earlier, stream[:70], "phone-ski-recording.png")
+    if wanted("phone-ski-recording"):
+        live("skiing", earlier, stream[:70], "phone-ski-recording.png")
 
     zone("America/New_York")
-    live("running", *streams["run"], "phone-recording.png")
-    prefs = run_as("cat shared_prefs/getafterit.xml").decode()
-    if proc:
-        adb("emu", "kill")
-        proc.wait()
-    return prefs
+    if wanted("phone-recording"):
+        live("running", *streams["run"], "phone-recording.png")
 
 
 # ---- Watch ----
@@ -503,6 +515,8 @@ def pebble(*args):
 
 
 def watch_shot(name):
+    if not wanted(name):
+        return
     path = os.path.join(CACHE, "watch.png")
     pebble("screenshot", "--no-open", path)
     img = Image.open(path)
@@ -512,11 +526,10 @@ def watch_shot(name):
 
 def watch(prefs_xml, res):
     from libpebble2.communication import PebbleConnection
-    from libpebble2.protocol.apps import AppRunState, AppRunStateStart
+    from libpebble2.protocol.apps import AppRunState, AppRunStateStart, AppRunStateStop
     from libpebble2.services.appmessage import AppMessageService, ByteArray, Int32, Uint8, Uint16, Uint32
     from pebble_tool.sdk.emulator import ManagedEmulatorTransport
 
-    pebble("install", PBW)
     conn = PebbleConnection(ManagedEmulatorTransport("emery"))
     conn.connect()
     conn.run_async()
@@ -537,17 +550,32 @@ def watch(prefs_xml, res):
               136: Uint16(hr), 137: Uint32(runs), 112: Uint32(down), 138: Uint32(vert), 139: Uint16(top_cms), 113: Uint8(state),
               126: Uint8(1), 127: Int32(30)})
 
-    def relaunch():
-        send({111: Uint8(1)})  # stopped: the summary, which Back quits
-        pebble("emu-button", "click", "back")
+    ahead = 0  # how far the watch's clock is ahead of this computer's
+
+    def restart(by=0):
+        """Quits and reopens the app, moving the watch's clock [by] seconds on in between.
+        The watch counts elapsed time itself; a run it saved on quitting resumes with the time since added.
+        The clock only ever moves forward: moved back, the watch's second ticks stop until it catches up."""
+        nonlocal ahead
+        conn.send_packet(AppRunState(data=AppRunStateStop(uuid=APP)))
+        time.sleep(2)
+        if by:
+            ahead += by
+            pebble("emu-set-time", str(int(time.time()) + ahead))
         conn.send_packet(AppRunState(data=AppRunStateStart(uuid=APP)))
         time.sleep(3)
 
+    def relaunch():
+        send({111: Uint8(1)})  # stopped, so the run isn't saved for the next one
+        restart()
+
+    relaunch()  # the emulator keeps the app's storage, so a run it saved before could still be going
     settings()
     watch_shot("watch-picker.png")
 
-    # Following the reservoir route a quarter of the way round.
+    # Following the reservoir route a quarter of the way round, 7:43 in.
     send({110: Uint8(1)})
+    restart(by=463)
     trail = [res.where(s)[:2] for s in range(0, int(res.length * 0.24), 10)]
     img, (mx, my) = watch_map(trail[-1], [(res.route, (255, 0, 255)), (trail, (0, 0, 255))])
     for off in range(0, len(img), 4000):
@@ -563,6 +591,7 @@ def watch(prefs_xml, res):
     relaunch()
     settings(mode="workout")
     send({110: Uint8(1)})
+    restart(by=200)
     for k, hr in enumerate([148, 152, 155, 158, 161, 161]):
         metrics(0, 185 + k * 5, 0, 0, 0, hr)
     watch_shot("watch-workout.png")
@@ -575,15 +604,39 @@ def watch(prefs_xml, res):
     pebble("emu-button", "click", "select")
     time.sleep(1)
     watch_shot("watch-ski.png")
-    send({111: Uint8(1)})  # the emulator stays up: libpebble2's reader thread can't be stopped and dies loudly with it
+    send({111: Uint8(1)})  # make screenshots closes the emulator once this exits: libpebble2's reader thread can't be stopped and dies loudly with it
 
 
 def main():
+    global CHOSEN
+    asked = {a.removesuffix(".png") for a in sys.argv[1:]}
+    if asked - CHOSEN:
+        sys.exit(f"no such screenshot: {' '.join(sorted(asked - CHOSEN))}; they are {' '.join(PHONE + WATCH)}")
+    CHOSEN = asked or CHOSEN
     for path in [APK, PBW]:
         if not os.path.exists(path):
             sys.exit(f"{path} is missing; make companion build")
-    data, res, streams = seed()
-    watch(phone(data, res, streams), res)
+    # The two emulators boot while the data is seeded, and the watch runs beside the phone.
+    with ThreadPoolExecutor() as pool:
+        booted = pool.submit(start_phone)
+        # A fresh watch emulator, whose clock is this computer's; [watch] only moves it forward.
+        if wanted(*WATCH):
+            installed = pool.submit(lambda: (subprocess.run(["pebble", "kill"], capture_output=True), pebble("install", PBW)))
+        data, res, streams = seed()
+        proc = booted.result()
+        prefs = Future()
+        watched = pool.submit(lambda: wanted(*WATCH) and (installed.result(), watch(prefs.result(), res)))
+        try:
+            phone(data, res, streams, prefs)
+        except BaseException as e:
+            if not prefs.done():
+                prefs.set_exception(e)  # so the watch stops waiting
+            raise
+        finally:
+            if proc:
+                adb("emu", "kill")
+                proc.wait()
+        watched.result()
 
 
 if __name__ == "__main__":
