@@ -1,5 +1,10 @@
 # Changelog
 
+## release-0.3.5 (2026-12-08)
+
+- Updated release metadata for version 0.3.5
+- Added keywords describing the app’s activities and features to improve discoverability
+
 ## release-0.3.4 (2026-12-08)
 
 - Updated all README screenshots so the app is shown in its latest state.
