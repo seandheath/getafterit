@@ -1,26 +1,33 @@
 package org.luckyobserver.getafterit.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,45 +36,41 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import org.luckyobserver.getafterit.R
 import org.luckyobserver.getafterit.course.CourseStore
-import org.luckyobserver.getafterit.settings.MODE_HIKE_RECORD
-import org.luckyobserver.getafterit.settings.MODE_HIKE_TRACK
-import org.luckyobserver.getafterit.settings.MODE_NAMES
-import org.luckyobserver.getafterit.settings.MODE_RUN
-import org.luckyobserver.getafterit.settings.MODE_RUN_RECORD
-import org.luckyobserver.getafterit.settings.MODE_RUN_TRACK
-import org.luckyobserver.getafterit.settings.MODE_WORKOUT
-import org.luckyobserver.getafterit.settings.followsCourse
+import org.luckyobserver.getafterit.settings.Activity
+import org.luckyobserver.getafterit.settings.Kind
 
-/** The activities grouped by sport for the two picker rows; the type labels are shared so a sport change keeps it. */
-private val SPORTS = listOf(
-    "Run" to listOf("Stats" to MODE_RUN, "Record" to MODE_RUN_RECORD, "Route" to MODE_RUN_TRACK),
-    "Hike" to listOf("Record" to MODE_HIKE_RECORD, "Route" to MODE_HIKE_TRACK),
-    "Workout" to listOf("Workout" to MODE_WORKOUT),
-)
-
-/** Before an activity: watch status, which activity, its route, and a big Start. */
+/**
+ * Before an activity: watch status, which activity (those on the watch), its route when it has GPS, and a big Start.
+ * [followRoute] says whether the loaded [course] is followed or the activity just records its trail.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StartScreen(
-    mode: Int,
-    enabledModes: List<Int>,
-    onModePicked: (Int) -> Unit,
+    activities: List<Activity>,
+    picked: Activity,
+    onPick: (Activity) -> Unit,
+    followRoute: Boolean,
+    onNoRoute: () -> Unit,
     watchConnected: Boolean,
     course: CourseStore.Saved?,
     courseError: String?,
     miles: Boolean,
     savedRoutes: () -> List<CourseStore.Saved>,
+    /** Picks a saved route and follows it. */
     onPickRoute: (String) -> Unit,
     onImportRoute: () -> Unit,
     onStart: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val sports = SPORTS.map { (name, types) -> name to types.filter { it.second in enabledModes } }.filter { it.second.isNotEmpty() }
-    val sport = sports.firstOrNull { (_, types) -> types.any { it.second == mode } } ?: sports.first()
+    val gps = picked.kind != Kind.WORKOUT
     var picking by remember { mutableStateOf<List<CourseStore.Saved>?>(null) }
 
     Column(modifier.fillMaxSize()) {
@@ -91,22 +94,37 @@ fun StartScreen(
                 modifier = Modifier.clip(MaterialTheme.shapes.large),
             )
 
-            Choices(sports.map { it.first }, sports.indexOf(sport)) { i ->
-                val types = sports[i].second
-                val sameType = types.firstOrNull { (label, _) -> sport.second.any { it.second == mode && it.first == label } }
-                onModePicked((sameType ?: types.first()).second)
-            }
-            if (sport.second.size > 1) {
-                Choices(sport.second.map { it.first }, sport.second.indexOfFirst { it.second == mode }) { i ->
-                    onModePicked(sport.second[i].second)
+            var choosing by remember { mutableStateOf(false) }
+            ExposedDropdownMenuBox(expanded = choosing, onExpandedChange = { choosing = it }) {
+                OutlinedTextField(
+                    value = picked.name,
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text("Activity") },
+                    leadingIcon = { ColorDot(picked.color) },
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(choosing) },
+                    modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
+                )
+                ExposedDropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
+                    activities.forEach { a ->
+                        DropdownMenuItem(
+                            text = { Text(a.name) },
+                            leadingIcon = { ColorDot(a.color) },
+                            onClick = {
+                                onPick(a)
+                                choosing = false
+                            },
+                        )
+                    }
                 }
             }
 
-            if (followsCourse(mode)) {
+            if (gps) {
+                val route = course?.takeIf { followRoute }
                 ListItem(
                     overlineContent = { Text("Route") },
-                    headlineContent = { Text(course?.name ?: "Choose a route") },
-                    supportingContent = course?.let { { Text(formatDistance(it.course.totalM, miles)) } },
+                    headlineContent = { Text(route?.name ?: "No route") },
+                    supportingContent = { Text(route?.let { formatDistance(it.course.totalM, miles) } ?: "Records your trail") },
                     leadingContent = { Icon(painterResource(R.drawable.ic_route), null) },
                     trailingContent = { Icon(painterResource(R.drawable.ic_chevron_right), null) },
                     colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -115,18 +133,24 @@ fun StartScreen(
                 courseError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
 
-            if (mode == MODE_WORKOUT) {
+            if (!gps) {
                 Text("A workout records your heart rate over time and the place you start.",
                     style = MaterialTheme.typography.bodyLarge)
             } else {
-                PhoneMap(if (followsCourse(mode)) course else null, trail = emptyList(),
+                PhoneMap(course?.takeIf { followRoute }, trail = emptyList(),
                     Modifier.fillMaxWidth().height(240.dp).clip(MaterialTheme.shapes.large))
             }
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(16.dp)) {
-            Button(onClick = onStart, modifier = Modifier.fillMaxWidth().height(64.dp)) {
-                Text("Start ${MODE_NAMES[mode].lowercase()}", style = MaterialTheme.typography.titleLarge)
+            val color = Color(picked.color)
+            Button(
+                onClick = onStart,
+                // Black or white, whichever contrasts more: at relative luminance 0.179 both give the same WCAG ratio.
+                colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = if (color.luminance() > 0.179f) Color.Black else Color.White),
+                modifier = Modifier.fillMaxWidth().height(64.dp),
+            ) {
+                Text("Start", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.sp))
             }
             Text("Or pick the activity on the watch and hold Select.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -137,6 +161,16 @@ fun StartScreen(
         ModalBottomSheet(onDismissRequest = { picking = null }) {
             Text("Choose a route", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 16.dp))
             LazyColumn {
+                item {
+                    ListItem(
+                        headlineContent = { Text("No route") },
+                        supportingContent = { Text("Records your trail") },
+                        modifier = Modifier.clickable {
+                            onNoRoute()
+                            picking = null
+                        },
+                    )
+                }
                 items(routes, key = { it.name }) { route ->
                     ListItem(
                         headlineContent = { Text(route.name) },
@@ -163,16 +197,7 @@ fun StartScreen(
     }
 }
 
-/** A row of mutually exclusive choices. */
 @Composable
-private fun Choices(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        labels.forEachIndexed { i, label ->
-            SegmentedButton(
-                selected = i == selected,
-                onClick = { onSelect(i) },
-                shape = SegmentedButtonDefaults.itemShape(i, labels.size),
-            ) { Text(label) }
-        }
-    }
+private fun ColorDot(color: Int) {
+    Box(Modifier.size(12.dp).clip(CircleShape).background(Color(color)))
 }

@@ -54,7 +54,8 @@
         runScript = pkgs.writeShellScript "pebble-env-run" ''
           set -e
           if [ ! -x .venv/bin/pebble ]; then
-            uv venv --quiet --python ${pkgs.python313}/bin/python3 .venv
+            # --clear: a venv left behind by a failed install below would otherwise block every retry.
+            uv venv --quiet --clear --python ${pkgs.python313}/bin/python3 .venv
             uv pip install --quiet --python .venv/bin/python pebble-tool==5.3.0
           fi
           export PATH="$PWD/.venv/bin:$PATH"

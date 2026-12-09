@@ -20,5 +20,16 @@ fun formatPace(secPerKm: Int?, miles: Boolean): String {
     return formatDuration(perUnit) + if (miles) " /mi" else " /km"
 }
 
+/** Speed from a pace in seconds per km, as "12.3 km/h" or "7.6 mph". */
+fun formatSpeed(secPerKm: Int?, miles: Boolean): String {
+    if (secPerKm == null || secPerKm <= 0) return "--"
+    return formatSpeedMps(1000.0 / secPerKm, miles)
+}
+
+fun formatSpeedMps(mps: Double, miles: Boolean): String {
+    val kmh = mps * 3.6
+    return if (miles) "%.1f mph".format(kmh * 1000 / METERS_PER_MILE) else "%.1f km/h".format(kmh)
+}
+
 fun formatElevation(m: Long, miles: Boolean): String =
     if (miles) "${(m * FEET_PER_METER).toLong()} ft" else "$m m"

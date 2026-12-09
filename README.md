@@ -2,7 +2,7 @@
 
 <h1 align="center">Get After It</h1>
 
-An open source run, hike and workout tracker for the Pebble Time 2, with an Android companion
+An open source run, hike, ski and workout tracker for the Pebble Time 2, with an Android companion
 app that records your activities, draws a live map on the watch and keeps your
 history on the phone. No account and no cloud: everything stays on your phone.
 
@@ -14,11 +14,14 @@ history on the phone. No account and no cloud: everything stays on your phone.
 
 ## What it does
 
-- **Activities**, picked on the watch or the phone, each with its own screens:
-  - **Run**: stats screens only.
-  - **Run Route / Hike Route**: live map following a GPX route, with distance to go.
-  - **Record Run / Record Hike**: live map with your breadcrumb trail, no route.
+- **Activities**, picked on the watch or the phone: Run, Hike, Bike, Walk, Workout, Ski and
+  Snowboard to start with, and any you add, each with its own name, color and screens. Each is built
+  on one of three bases:
+  - **GPS**: records a track, with a live map (or stats screens only), following a GPX route or
+    just your breadcrumb trail. Shows pace or speed.
   - **Workout**: heart rate and time; the phone records heart rate at the place you started.
+  - **Ski**: a GPS track split into runs and lifts, with runs, vertical, downhill distance and top
+    speed, over a map of the pistes. See [Skiing](#skiing).
 - **Recording** on the phone: distance, moving time, current and average pace, and
   climb (from the barometer when the phone has one). Hold Select to pause.
 - **Heart rate** from the watch, or from a Bluetooth chest strap (e.g. Polar H10)
@@ -77,8 +80,10 @@ Everything is set on the phone in **Settings**; changes reach the watch straight
 ### General
 
 - **Units**: kilometres or miles.
-- **Max heart rate**: sets the five heart rate zones (50–100% of max, 10% each) used by the HR
-  zone field and the Workout screen.
+- **Heart rate zones**: the five zones used by the HR zone field, the Workout screen and each
+  activity's time in zones. One switch picks how they're set: **Birthday** (percents of 220 − age),
+  **% of max** (percents of a max heart rate you set; 50, 60, 70, 80 and 90% to begin with) or
+  **Fixed bpm** (the heart rate each zone starts at).
 - **Keep watch backlight on** during an activity.
 
 ### Heart rate strap
@@ -92,22 +97,23 @@ The phone connects to the strap and passes its readings to the watch. If the str
 30 seconds the watch falls back to its wrist sensor. Next to the heart on the watch, a watch icon
 means the reading is from the wrist and a Bluetooth symbol means it is from the strap.
 
-### Activities on the watch
+### Activities
 
-**On the watch** turns each activity on or off; the watch's start list shows only those turned on.
+**Activities** lists your activities; the switch on each puts it on the watch's start list and the
+Start tab (up to 8). **Add activity** makes a new one. Tap an activity to change its name, base
+(GPS or Workout), color, map, pace or speed, how slow counts as stopped, and its watch screens.
+History groups recordings by activity, so renaming one keeps its history together.
 
-### Watch screens
+On an activity's page, tap a field to change it; a screen with no fields is skipped.
 
-**Watch screens** sets the fields for each activity. Tap a field to change it; a screen with no
-fields is skipped.
+<table><tr><td align="center" valign="top"><img src="docs/screenshots/phone-watch-screens.png" width="200" alt="Choosing the fields on an activity's map screens"><br><sub>Choosing the fields on an activity's map screens</sub></td></tr></table>
 
-<table><tr><td align="center" valign="top"><img src="docs/screenshots/phone-watch-screens.png" width="200" alt="Choosing the fields on Run Route's map screens"><br><sub>Choosing the fields on Run Route's map screens</sub></td></tr></table>
+- A GPS activity with the map on has three map screens and a stats page. How many fields a map
+  screen shows is set by **Map → Fields on the map**: none, a bottom bar of two, or four corners and
+  a top centre.
+- With the map off it has three stats screens of six fields.
 
-- **Run** has three stats screens of six fields.
-- Each map activity has three map screens and a stats page. How many fields a map screen shows is
-  set by **Map → Fields on the map**: none, a bottom bar of two, or four corners and a top centre.
-
-Fields include distance, elapsed and moving time, current and average pace, heart rate (current,
+Fields include distance, elapsed and moving time, current and average pace (or speed), heart rate (current,
 average, max and zone), elevation, gain and loss, distance to go, ETA, lap time and pace, cadence,
 clock and battery.
 
@@ -144,8 +150,8 @@ Only one map is kept: picking another replaces it.
 
 On the **Routes** tab, tap **+** and choose a GPX file; opening or sharing a GPX file with
 Get After It from another app also adds it, and History can save a recorded activity as a route.
-Each route's menu renames or deletes it. To follow one, pick **Run Route** or **Hike Route** on the
-**Start** tab, tap the Route card and choose the route. See
+Each route's menu renames or deletes it. To follow one, pick a GPS activity on the **Start** tab,
+tap the Route card and choose the route; **No route** records just your trail. See
 [Making a route with OsmAnd](#making-a-route-with-osmand) to plan one.
 
 <table><tr><td align="center" valign="top"><img src="docs/screenshots/phone-start.png" width="200" alt="Start tab, ready to run a route"><br><sub>Start tab, ready to run a route</sub></td></tr></table>
@@ -179,6 +185,20 @@ to share the GPX, save it as a route, rename or delete it. **Import folder** and
 read OpenTracks exports or GPX, KML and KMZ files.
 
 <table><tr><td align="center" valign="top"><img src="docs/screenshots/phone-history.png" width="200" alt="History: totals, weekly distance and records"><br><sub>History: totals, weekly distance and records</sub></td><td align="center" valign="top"><img src="docs/screenshots/phone-activity.png" width="200" alt="A finished run: map, elevation, pace and heart rate"><br><sub>A finished run: map, elevation, pace and heart rate</sub></td></tr></table>
+
+### Skiing
+
+Ski activities tell runs from lifts by the elevation, so record the whole day and the counts take
+care of themselves; stopping for lunch and starting again is fine, as History shows a day's ski
+recordings as one. The watch shows speed, top speed, runs, vertical and downhill distance; the phone
+lists every run in its own color on the map. Pistes come from OpenSnowMap online, or, for no signal,
+from your resort's runs and lifts exported as GeoJSON (from openskimap.org or an Overpass query) and
+picked under Settings → Map → **Ski trail map**.
+
+New installs start with Ski and Snowboard off the watch; turn **On the watch** on in the activity's
+settings. Otherwise add an activity with the **Ski** base.
+
+<table><tr><td align="center" valign="top"><img src="docs/screenshots/phone-ski-activity.png" width="200" alt="A ski day: runs, vertical, speeds and each run on the piste map"><br><sub>A ski day: totals and each run on the piste map</sub></td><td align="center" valign="top"><img src="docs/screenshots/phone-ski-recording.png" width="200" alt="Recording a ski day: on a run, with speed, runs, vertical and the pistes on the map"><br><sub>Recording, on a run</sub></td><td align="center" valign="top"><img src="docs/screenshots/phone-ski-runs.png" width="200" alt="Every run with its drop, distance, time and top speed"><br><sub>Every run with its drop, distance and top speed</sub></td><td align="center" valign="top"><img src="docs/screenshots/phone-ski-history.png" width="200" alt="History shows a ski day's recordings as one"><br><sub>A day's recordings as one ski day</sub></td><td align="center" valign="top"><img src="docs/screenshots/watch-ski.png" width="200" alt="The watch on a ski day: speed, top speed, runs, vertical and downhill distance"><br><sub>The watch on the slopes</sub></td></tr></table>
 
 ## Making a route with OsmAnd
 

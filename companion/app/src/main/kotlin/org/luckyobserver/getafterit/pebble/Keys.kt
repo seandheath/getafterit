@@ -18,7 +18,7 @@ object Keys {
     const val ZOOM:         UInt = 3u    // int32, map zoom level
     const val SCROLL_X:     UInt = 4u    // int32, map dragged from the runner, screen pixels
     const val SCROLL_Y:     UInt = 5u    // int32
-    const val MODE:         UInt = 6u    // activity picked on the watch (MODE_RUN etc.)
+    const val MODE:         UInt = 6u    // index of the activity picked on the watch, among Settings.watchActivities
     const val HELLO:        UInt = 7u    // watchapp ready to receive; reply with syncWatch
     const val PAUSED:       UInt = 8u    // 1 while the run is paused; on every watch message during a run
     const val WATCH_HR:     UInt = 10u   // wrist sensor heart rate, every 5 s while recording without a strap
@@ -27,6 +27,8 @@ object Keys {
     // Companion → Watch
     const val RUN_STARTED:  UInt = 110u
     const val RUN_STOPPED:  UInt = 111u
+    const val SKI_DOWN:     UInt = 112u  // uint32, downhill distance in meters
+    const val SKI_STATE:    UInt = 113u  // uint8, SkiState ordinal
     const val PACE_CURRENT: UInt = 120u  // uint16, sec/km capped 3600
     const val TIME:         UInt = 122u  // uint32, moving time in seconds
     const val DISTANCE:     UInt = 123u  // uint32, meters
@@ -45,15 +47,17 @@ object Keys {
     const val MARKER_DIR:   UInt = 134u  // int32, degrees clockwise from image up, -1 unknown
     const val ERROR:        UInt = 135u  // text
     const val HR:           UInt = 136u  // uint16, chest-strap heart rate, bpm
+    const val SKI_RUNS:     UInt = 137u  // uint32
+    const val SKI_VERT:     UInt = 138u  // uint32, vertical descent on runs in meters
+    const val SKI_TOP:      UInt = 139u  // uint16, top speed on runs in cm/s
 
     // Companion → Watch, settings (int32 scalars, slot lists as bytes)
     const val SET_MILES:      UInt = 140u
     const val SET_BACKLIGHT:  UInt = 141u
     const val SET_MAX_HR:     UInt = 142u
     const val SET_OVERLAY:    UInt = 143u
-    const val SET_MAP_SLOTS:  UInt = 144u  // per map activity: 3 map screens x 4 + a stats page of 6 Stat values
-    const val SET_MODE:       UInt = 146u
-    const val SET_STATS_SLOTS: UInt = 147u  // Run: 3 screens x 6 Stat values
-    const val SET_MODES:      UInt = 150u  // bit per activity: the ones the watch cycles through
+    const val SET_ZONES:      UInt = 148u  // 5 bytes: the bpm each heart rate zone starts at, rising
+    const val SET_ACTIVITIES: UInt = 145u  // the watch's activities, one ACTIVITY_RECORD_BYTES record each
+    const val SET_MODE:       UInt = 146u  // index of the picked activity among them
     const val SET_FORWARDS_UP: UInt = 151u
 }

@@ -20,7 +20,7 @@
 #define ZOOM_KEY 3
 #define SCROLL_X_KEY 4  // map dragged away from the runner, screen pixels
 #define SCROLL_Y_KEY 5
-#define MODE_KEY 6      // mode picked on the watch
+#define MODE_KEY 6      // index of the activity picked on the watch
 #define HELLO_KEY 7     // watchapp ready to receive; the companion replies with settings and run state
 #define PAUSED_KEY 8    // 1 while the run is paused; sent with every message during a run
 #define WATCH_HR_KEY 10 // the wrist sensor's heart rate, every WATCH_HR_S while recording without a strap
@@ -30,6 +30,13 @@
 // Companion → watch keys. Lengths in meters, pace in seconds per km.
 #define CO_RUN_STARTED 110
 #define CO_RUN_STOPPED 111
+// Ski totals, sent with the run totals: downhill distance, run/lift state (SkiState on the phone),
+// runs, vertical descent in meters and top speed in cm/s.
+#define CO_SKI_DOWN 112
+#define CO_SKI_STATE 113
+#define CO_SKI_RUNS 137
+#define CO_SKI_VERT 138
+#define CO_SKI_TOP 139
 #define CO_PACE 120
 #define CO_MOVING 122
 #define CO_DIST 123
@@ -56,13 +63,13 @@
 #define SET_BACKLIGHT_KEY 141
 #define SET_MAX_HR_KEY 142
 #define SET_OVERLAY_KEY 143
-#define SET_MAP_SLOTS_KEY 144  // every map activity's screens, MAP_MODES x MapScreens
-#define SET_MODE_KEY 146
-#define SET_STATS_SLOTS_KEY 147  // Run's stats screens
-#define SET_MODES_KEY 150        // bit per Mode: which ones Select cycles through
+#define SET_ZONES_KEY 148  // the bpm each of the 5 heart rate zones starts at, rising
+#define SET_ACTIVITIES_KEY 145  // the watch's activities, as Activity records one after another
+#define SET_MODE_KEY 146        // index of the picked activity
 #define SET_FORWARDS_UP_KEY 151
 #define RUN_KEY 1
-#define SETTINGS_KEY 6  // 2-5 held earlier layouts
+#define SETTINGS_KEY 8  // 2-7 held earlier layouts
+#define ACTIVITY_KEY 20  // 20 to 20 + MAX_ACTIVITIES - 1: one Activity each
 #define SUMMARY_ROW_H 36
 
 typedef enum {
@@ -86,25 +93,25 @@ typedef enum {
   STAT_CADENCE,
   STAT_CLOCK,
   STAT_BATTERY,
+  STAT_RUNS,
+  STAT_VERT,
+  STAT_TOP_SPEED,
+  STAT_DOWN_DIST,
+  STAT_SKI_STATE,
   STAT_COUNT,
 } Stat;
 
-// The activities picked on the first screen, all recorded by the companion; the
-// map ones keep their order, MAP_MODES of them.
 typedef enum {
-  MODE_RUN,          // stats screens only
-  MODE_RUN_TRACK,    // map, following the phone's loaded course
-  MODE_RUN_RECORD,   // map and breadcrumb, no course
-  MODE_HIKE_TRACK,
-  MODE_HIKE_RECORD,
-  MODE_WORKOUT,      // heart rate and time; the phone records heart rate at the start location
-  MODE_COUNT,
-} Mode;
+  KIND_GPS,      // the companion records a track
+  KIND_WORKOUT,  // heart rate and time; the phone records heart rate at the start location
+  KIND_SKI,      // a GPS track split into runs and lifts
+} Kind;
 
-static const char *MODE_NAMES[] = {"RUN", "RUN ROUTE", "RECORD RUN", "HIKE ROUTE", "RECORD HIKE", "WORKOUT"};
-#define MAP_MODES 4
-// Run's stats screens cycle with the same code as the map screens.
+#define FLAG_MAP 1    // map screens and a stats page; without it, stats screens only
+#define FLAG_SPEED 2  // the pace fields show speed
+// Stats screens cycle with the same code as the map screens.
 #define STATS_SCREENS MAP_SCREENS
+#define MAX_ACTIVITIES 8
 
 typedef enum {
   OVERLAY_NONE,
@@ -112,68 +119,71 @@ typedef enum {
   OVERLAY_CORNERS,  // slots 0-3 in the corners
 } Overlay;
 
-// A map activity's own fields: up to three map screens and a stats page.
-// Only bytes, so an array of them is exactly what the settings message carries.
+// An activity defined on the phone. Only bytes, so the settings message carries
+// these records exactly. With a map, stat_slots[0] is the map's stats page.
 typedef struct {
+  char name[16];  // NUL-terminated, upper case
+  uint8_t kind;
+  uint8_t flags;
   uint8_t map_slots[MAP_SCREENS][MAP_SLOTS];
-  uint8_t stat_slots[STAT_SLOTS];
-} MapScreens;
+  uint8_t stat_slots[STATS_SCREENS][STAT_SLOTS];
+} Activity;
 
 typedef struct {
   bool miles;
   bool backlight;  // keep the backlight on while the app is open
   uint8_t max_hr;
+  uint8_t zones[5];  // bpm each zone starts at
   uint8_t overlay;
-  MapScreens maps[MAP_MODES];  // from MODE_RUN_TRACK on
-  uint8_t stats_slots[STATS_SCREENS][STAT_SLOTS];
-  uint8_t mode;
-  uint8_t modes;  // bit per Mode
+  uint8_t mode;  // index into s_acts
+  uint8_t act_count;
   bool forwards_up;
 } Settings;
-
-#define TRACK_SCREENS {                                       \
-  .map_slots = {                                              \
-    {STAT_DIST, STAT_ELAPSED, STAT_PACE, STAT_HR, STAT_CLOCK},          \
-    {STAT_ELEV, STAT_GAIN, STAT_REMAIN, STAT_ETA, STAT_CLOCK},          \
-    {STAT_NONE, STAT_NONE, STAT_NONE, STAT_NONE, STAT_NONE},            \
-  },                                                          \
-  .stat_slots = {STAT_DIST, STAT_ELAPSED, STAT_PACE, STAT_AVG_PACE, STAT_HR, STAT_AVG_HR}, \
-}
-#define RECORD_SCREENS {                                      \
-  .map_slots = {                                              \
-    {STAT_DIST, STAT_ELAPSED, STAT_PACE, STAT_HR, STAT_CLOCK},          \
-    {STAT_ELEV, STAT_GAIN, STAT_MOVING, STAT_AVG_PACE, STAT_CLOCK},     \
-    {STAT_NONE, STAT_NONE, STAT_NONE, STAT_NONE, STAT_NONE},            \
-  },                                                          \
-  .stat_slots = {STAT_DIST, STAT_ELAPSED, STAT_PACE, STAT_AVG_PACE, STAT_HR, STAT_AVG_HR}, \
-}
 
 static Settings s_settings = {
   .miles = true,
   .backlight = false,
   .max_hr = 190,
+  .zones = {95, 114, 133, 152, 171},  // 50, 60, 70, 80 and 90% of 190
   .overlay = OVERLAY_CORNERS,
-  .maps = {TRACK_SCREENS, RECORD_SCREENS, TRACK_SCREENS, RECORD_SCREENS},
-  .stats_slots = {
-    {STAT_DIST, STAT_ELAPSED, STAT_PACE, STAT_AVG_PACE, STAT_HR, STAT_AVG_HR},
-    {STAT_LAP_TIME, STAT_LAP_PACE, STAT_CADENCE, STAT_MOVING, STAT_GAIN, STAT_CLOCK},
-    {STAT_NONE, STAT_NONE, STAT_NONE, STAT_NONE, STAT_NONE, STAT_NONE},
-  },
-  .mode = MODE_RUN,
-  .modes = (1 << MODE_COUNT) - 1,
+  .mode = 0,
+  .act_count = 1,
 };
 
+// Until the phone sends its activities, a plain run.
+static Activity s_acts[MAX_ACTIVITIES] = {
+  {
+    .name = "RUN",
+    .kind = KIND_GPS,
+    .flags = FLAG_MAP,
+    .map_slots = {
+      {STAT_DIST, STAT_ELAPSED, STAT_PACE, STAT_HR, STAT_CLOCK},
+      {STAT_ELEV, STAT_GAIN, STAT_MOVING, STAT_AVG_PACE, STAT_CLOCK},
+      {STAT_NONE, STAT_NONE, STAT_NONE, STAT_NONE, STAT_NONE},
+    },
+    .stat_slots = {
+      {STAT_DIST, STAT_ELAPSED, STAT_PACE, STAT_AVG_PACE, STAT_HR, STAT_AVG_HR},
+      {STAT_LAP_TIME, STAT_LAP_PACE, STAT_CADENCE, STAT_MOVING, STAT_GAIN, STAT_CLOCK},
+      {STAT_NONE, STAT_NONE, STAT_NONE, STAT_NONE, STAT_NONE, STAT_NONE},
+    },
+  },
+};
+
+static const Activity *act(void) {
+  return &s_acts[s_settings.mode];
+}
+
+static bool workout(void) {
+  return act()->kind == KIND_WORKOUT;
+}
+
 static bool map_mode(void) {
-  return s_settings.mode >= MODE_RUN_TRACK && s_settings.mode <= MODE_HIKE_RECORD;
+  return act()->kind != KIND_WORKOUT && (act()->flags & FLAG_MAP);
 }
 
-static bool hiking(void) {
-  return s_settings.mode == MODE_HIKE_TRACK || s_settings.mode == MODE_HIKE_RECORD;
-}
-
-// Only meaningful in a map mode.
-static const MapScreens *map_screens(void) {
-  return &s_settings.maps[s_settings.mode - MODE_RUN_TRACK];
+// GPS or ski without a map: stats screens that cycle.
+static bool stats_mode(void) {
+  return act()->kind != KIND_WORKOUT && !(act()->flags & FLAG_MAP);
 }
 
 static struct {
@@ -188,6 +198,11 @@ static struct {
   int32_t elev_m;
   int32_t gain_m;
   int32_t loss_m;
+  int32_t ski_runs;
+  int32_t ski_down_m;
+  int32_t ski_vert_m;
+  int32_t ski_top_cms;
+  uint8_t ski_state;  // 0 neither, 1 on a run, 2 on a lift
   bool has_course;
   int32_t remain_m;
   bool off_course;
@@ -290,6 +305,25 @@ static void format_pace(char *buf, size_t n, int32_t s_per_km) {
   format_duration(buf, n, s_per_km * unit_m() / 1000);
 }
 
+// Speed in miles or km an hour from seconds per km, to a tenth.
+static void format_speed(char *buf, size_t n, int32_t s_per_km) {
+  if (s_per_km <= 0) {
+    snprintf(buf, n, "--");
+    return;
+  }
+  int32_t tenths = 36000000 / (s_per_km * unit_m());
+  snprintf(buf, n, "%ld.%ld", (long)(tenths / 10), (long)(tenths % 10));
+}
+
+// Pace, or speed for an activity that shows speed.
+static void format_rate(char *buf, size_t n, int32_t s_per_km) {
+  if (act()->flags & FLAG_SPEED) {
+    format_speed(buf, n, s_per_km);
+  } else {
+    format_pace(buf, n, s_per_km);
+  }
+}
+
 static void format_distance(char *buf, size_t n, int32_t meters) {
   int32_t hundredths = meters * 100 / unit_m();
   snprintf(buf, n, "%ld.%02ld", (long)(hundredths / 100), (long)(hundredths % 100));
@@ -303,10 +337,11 @@ static void format_int(char *buf, size_t n, int value, bool known) {
   }
 }
 
-// 1-5 by percent of max HR: under 60, 60s, 70s, 80s, 90 and over.
+// 1-5 by the zone starts from the phone; below zone 1 counts as zone 1.
 static int hr_zone(void) {
-  int pct = s.hr * 100 / s_settings.max_hr;
-  return pct < 60 ? 1 : pct < 70 ? 2 : pct < 80 ? 3 : pct < 90 ? 4 : 5;
+  int zone = 1;
+  while (zone < 5 && s.hr >= s_settings.zones[zone]) zone++;
+  return zone;
 }
 
 static int cadence_spm(void) {
@@ -317,7 +352,7 @@ static int cadence_spm(void) {
 }
 
 static void format_stat(Stat stat, const char **label, char *value, size_t n) {
-  const char *pace_label = s_settings.miles ? "PACE /MI" : "PACE /KM";
+  bool speed = act()->flags & FLAG_SPEED;
   switch (stat) {
     case STAT_NONE:
       *label = "";
@@ -336,16 +371,20 @@ static void format_stat(Stat stat, const char **label, char *value, size_t n) {
       format_duration(value, n, s.moving_s);
       return;
     case STAT_PACE:
-      *label = pace_label;
-      if (s.pace_shown) {
+      if (speed) {
+        *label = s_settings.miles ? "MPH" : "KM/H";
+        format_speed(value, n, s.pace_s_km);
+      } else if (s.pace_shown) {
+        *label = s_settings.miles ? "PACE /MI" : "PACE /KM";
         format_duration(value, n, s.pace_shown);
       } else {
+        *label = s_settings.miles ? "PACE /MI" : "PACE /KM";
         snprintf(value, n, "--");
       }
       return;
     case STAT_AVG_PACE:
-      *label = s_settings.miles ? "AVG /MI" : "AVG /KM";
-      format_pace(value, n, s.dist_m > 0 ? s.elapsed_s * 1000 / s.dist_m : 0);
+      *label = speed ? (s_settings.miles ? "AVG MPH" : "AVG KM/H") : s_settings.miles ? "AVG /MI" : "AVG /KM";
+      format_rate(value, n, s.dist_m > 0 ? s.elapsed_s * 1000 / s.dist_m : 0);
       return;
     case STAT_HR:
       *label = "HR";
@@ -403,9 +442,9 @@ static void format_stat(Stat stat, const char **label, char *value, size_t n) {
       format_duration(value, n, s.elapsed_s - s.lap_start_s);
       return;
     case STAT_LAP_PACE: {
-      *label = s_settings.miles ? "LAP /MI" : "LAP /KM";
+      *label = speed ? (s_settings.miles ? "LAP MPH" : "LAP KM/H") : s_settings.miles ? "LAP /MI" : "LAP /KM";
       int32_t lap_m = s.dist_m - s.lap_start_m;
-      format_pace(value, n, lap_m > 0 ? (s.elapsed_s - s.lap_start_s) * 1000 / lap_m : 0);
+      format_rate(value, n, lap_m > 0 ? (s.elapsed_s - s.lap_start_s) * 1000 / lap_m : 0);
       return;
     }
     case STAT_CADENCE:
@@ -421,6 +460,28 @@ static void format_stat(Stat stat, const char **label, char *value, size_t n) {
     case STAT_BATTERY:
       *label = "BATTERY";
       snprintf(value, n, "%d%%", battery_state_service_peek().charge_percent);
+      return;
+    case STAT_RUNS:
+      *label = "RUNS";
+      format_int(value, n, s.ski_runs, true);
+      return;
+    case STAT_VERT:
+      *label = s_settings.miles ? "VERT FT" : "VERT M";
+      format_int(value, n, s_settings.miles ? s.ski_vert_m * 3281 / 1000 : s.ski_vert_m, true);
+      return;
+    case STAT_TOP_SPEED: {
+      *label = s_settings.miles ? "TOP MPH" : "TOP KM/H";
+      int32_t tenths = s.ski_top_cms * 360 / unit_m();
+      snprintf(value, n, "%ld.%ld", (long)(tenths / 10), (long)(tenths % 10));
+      return;
+    }
+    case STAT_DOWN_DIST:
+      *label = s_settings.miles ? "DOWNHILL MI" : "DOWNHILL KM";
+      format_distance(value, n, s.ski_down_m);
+      return;
+    case STAT_SKI_STATE:
+      *label = "NOW";
+      snprintf(value, n, "%s", s.ski_state == 1 ? "RUN" : s.ski_state == 2 ? "LIFT" : "--");
       return;
     case STAT_COUNT:
       return;
@@ -527,9 +588,7 @@ static void draw_header(GContext *ctx, GRect bounds) {
   bool scrolled = s.scroll_x || s.scroll_y;
   GRect bar = GRect(0, 0, bounds.size.w, HEADER_H);
   bool gps_ok = s.last_fix && time(NULL) - s.last_fix <= GPS_STALE_S;
-  bool workout = s_settings.mode == MODE_WORKOUT;
-  const char *state = !s.started ? MODE_NAMES[s_settings.mode] : !s.running ? "PAUSED"
-                    : workout ? "WORKOUT" : hiking() ? "HIKING" : "RUNNING";
+  const char *state = s.started && !s.running ? "PAUSED" : act()->name;
   if (s.error[0]) {
     graphics_context_set_fill_color(ctx, GColorRed);
     state = s.error;
@@ -547,7 +606,7 @@ static void draw_header(GContext *ctx, GRect bounds) {
   GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
   graphics_draw_text(ctx, state, font, GRect(4, 0, bounds.size.w - 60, HEADER_H),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-  if (workout) return;  // no GPS in a workout
+  if (workout()) return;  // no GPS in a workout
   graphics_draw_text(ctx, gps_ok ? "GPS" : "NO GPS", font,
                      GRect(bounds.size.w - 64, 0, 60, HEADER_H),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
@@ -560,8 +619,8 @@ static void draw_box(GContext *ctx, Stat stat, GRect box, GTextAlignment align, 
 
 // A screen counts when at least one of its fields is set.
 static bool screen_used(int screen) {
-  bool stats = s_settings.mode == MODE_RUN;
-  const uint8_t *slots = stats ? s_settings.stats_slots[screen] : map_screens()->map_slots[screen];
+  bool stats = stats_mode();
+  const uint8_t *slots = stats ? act()->stat_slots[screen] : act()->map_slots[screen];
   for (int i = 0; i < (stats ? STAT_SLOTS : MAP_SLOTS); i++) {
     if (slots[i] != STAT_NONE) return true;
   }
@@ -625,7 +684,7 @@ static void draw_map(GContext *ctx, GRect bounds) {
   }
   int w = bounds.size.w;
   int h = bounds.size.h;
-  const uint8_t *slots = map_screens()->map_slots[s.screen];
+  const uint8_t *slots = act()->map_slots[s.screen];
   if (s_settings.overlay == OVERLAY_BAR) {
     draw_box(ctx, slots[0], GRect(0, h - BOX_H, w / 2, BOX_H), GTextAlignmentCenter, w / 2);
     draw_box(ctx, slots[1], GRect(w / 2, h - BOX_H, w - w / 2, BOX_H), GTextAlignmentCenter, w - w / 2);
@@ -712,7 +771,7 @@ static void draw_workout(GContext *ctx, GRect bounds) {
     }
   }
 
-  // The arc spans 50-100% of max HR over 270 degrees, open at the bottom; 10% per zone.
+  // The arc spans zone 1's start to max HR over 270 degrees, open at the bottom; an equal part per zone.
   GPoint c = GPoint(w / 2, 112);
   int radius = 80;
   GRect ring = GRect(c.x - radius, c.y - radius, radius * 2, radius * 2);
@@ -728,9 +787,11 @@ static void draw_workout(GContext *ctx, GRect bounds) {
   bool has_hr = s.hr > 0;
   int zone = hr_zone();
   if (has_hr) {
-    int pct = s.hr * 100 / s_settings.max_hr;
-    pct = pct < 50 ? 50 : pct > 100 ? 100 : pct;
-    int32_t angle = start + DEG_TO_TRIGANGLE(270) * (pct - 50) / 50;
+    // Placed within its zone's part of the arc by how far through the zone the heart rate is.
+    int lo = s_settings.zones[zone - 1];
+    int hi = zone < 5 ? s_settings.zones[zone] : s_settings.max_hr;
+    int hr = s.hr < lo ? lo : s.hr > hi ? hi : s.hr;
+    int32_t angle = start + (zone - 1) * span + (hi > lo ? span * (hr - lo) / (hi - lo) : 0);
     GPoint dot = GPoint(c.x + sin_lookup(angle) * radius / TRIG_MAX_RATIO,
                         c.y - cos_lookup(angle) * radius / TRIG_MAX_RATIO);
     graphics_context_set_fill_color(ctx, GColorWhite);
@@ -847,11 +908,21 @@ static const Stat RUN_SUMMARY[] = {
   STAT_DIST, STAT_ELAPSED, STAT_MOVING, STAT_AVG_PACE, STAT_AVG_HR, STAT_MAX_HR, STAT_GAIN, STAT_LOSS,
 };
 static const Stat WORKOUT_SUMMARY[] = {STAT_ELAPSED, STAT_AVG_HR, STAT_MAX_HR};
+static const Stat SKI_SUMMARY[] = {
+  STAT_RUNS, STAT_VERT, STAT_DOWN_DIST, STAT_TOP_SPEED, STAT_ELAPSED, STAT_AVG_HR, STAT_MAX_HR,
+};
 
 static const Stat *summary_stats(int *count) {
-  bool workout = s_settings.mode == MODE_WORKOUT;
-  *count = workout ? (int)ARRAY_LENGTH(WORKOUT_SUMMARY) : (int)ARRAY_LENGTH(RUN_SUMMARY);
-  return workout ? WORKOUT_SUMMARY : RUN_SUMMARY;
+  if (workout()) {
+    *count = ARRAY_LENGTH(WORKOUT_SUMMARY);
+    return WORKOUT_SUMMARY;
+  }
+  if (act()->kind == KIND_SKI) {
+    *count = ARRAY_LENGTH(SKI_SUMMARY);
+    return SKI_SUMMARY;
+  }
+  *count = ARRAY_LENGTH(RUN_SUMMARY);
+  return RUN_SUMMARY;
 }
 
 static int summary_visible_rows(void) {
@@ -866,9 +937,9 @@ static void draw_summary(GContext *ctx, GRect bounds) {
   graphics_context_set_text_color(ctx, GColorWhite);
   int count;
   const Stat *stats = summary_stats(&count);
-  graphics_draw_text(ctx, s_settings.mode == MODE_WORKOUT ? "WORKOUT SUMMARY"
-                     : hiking() ? "HIKE SUMMARY" : "RUN SUMMARY",
-                     fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+  char title[32];
+  snprintf(title, sizeof(title), "%s SUMMARY", act()->name);
+  graphics_draw_text(ctx, title, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
                      GRect(4, 0, bounds.size.w - 8, HEADER_H),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   graphics_context_set_text_color(ctx, GColorBlack);
@@ -915,7 +986,7 @@ static void draw_hold_ring(GContext *ctx, GRect bounds) {
   graphics_context_set_stroke_width(ctx, 1);
 }
 
-// The first screen: the activities enabled in the phone's settings, one per row.
+// The first screen: the activities the phone puts on the watch, one per row.
 static void draw_picker(GContext *ctx, GRect bounds) {
   graphics_context_set_fill_color(ctx, GColorWhite);
   graphics_fill_rect(ctx, bounds, 0, GCornerNone);
@@ -925,17 +996,17 @@ static void draw_picker(GContext *ctx, GRect bounds) {
   graphics_draw_text(ctx, "CHOOSE ACTIVITY", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
                      GRect(4, 0, bounds.size.w - 8, HEADER_H),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-  int row_h = (bounds.size.h - HEADER_H) / MODE_COUNT;
+  // Rows no taller than a sixth of the screen, so a short list doesn't sprawl.
+  int row_h = (bounds.size.h - HEADER_H) / (s_settings.act_count > 6 ? s_settings.act_count : 6);
   int y = HEADER_H;
-  for (int m = 0; m < MODE_COUNT; m++) {
-    if (!(s_settings.modes & (1 << m))) continue;
+  for (int m = 0; m < s_settings.act_count; m++) {
     bool picked = m == s.pick;
     if (picked) {
       graphics_context_set_fill_color(ctx, GColorIslamicGreen);
       graphics_fill_rect(ctx, GRect(0, y, bounds.size.w, row_h), 0, GCornerNone);
     }
     graphics_context_set_text_color(ctx, picked ? GColorWhite : GColorBlack);
-    graphics_draw_text(ctx, MODE_NAMES[m], fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
+    graphics_draw_text(ctx, s_acts[m].name, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
                        GRect(10, y + (row_h - 30) / 2, bounds.size.w - 20, 30),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
     y += row_h;
@@ -960,13 +1031,13 @@ static void layer_update(Layer *layer, GContext *ctx) {
   }
   if (showing_map()) {
     draw_map(ctx, bounds);
-  } else if (s_settings.mode == MODE_RUN) {
-    draw_stats_page(ctx, bounds, s_settings.stats_slots[s.screen]);
+  } else if (stats_mode()) {
+    draw_stats_page(ctx, bounds, act()->stat_slots[s.screen]);
     if (s_indicator) draw_screen_dots(ctx, bounds);
-  } else if (s_settings.mode == MODE_WORKOUT) {
+  } else if (workout()) {
     draw_workout(ctx, bounds);
   } else {
-    draw_stats_page(ctx, bounds, map_screens()->stat_slots);
+    draw_stats_page(ctx, bounds, act()->stat_slots[0]);
   }
   if (!s.started) draw_start_hint(ctx, bounds);
   if (s_companion_missing) draw_install_notice(ctx, bounds);
@@ -1004,7 +1075,8 @@ static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
       s.hr_sum += s.hr;
       s.hr_count++;
     }
-    if (s.dist_m - s.lap_start_m >= unit_m()) {
+    // A mile or km means nothing on a ski day, half of it on lifts.
+    if (act()->kind != KIND_SKI && s.dist_m - s.lap_start_m >= unit_m()) {
       s.lap_start_s = s.elapsed_s;
       s.lap_start_m += unit_m();
       vibes_short_pulse();
@@ -1082,15 +1154,9 @@ static void choose_activity(void) {
   send_state(0);
 }
 
-// Moves the first screen's highlight to the next enabled activity, wrapping round.
+// Moves the first screen's highlight to the next activity, wrapping round.
 static void move_pick(int step) {
-  for (int i = 1; i < MODE_COUNT; i++) {
-    int m = (s.pick + step * i + MODE_COUNT) % MODE_COUNT;
-    if (s_settings.modes & (1 << m)) {
-      s.pick = m;
-      return;
-    }
-  }
+  s.pick = (s.pick + step + s_settings.act_count) % s_settings.act_count;
 }
 
 // Pauses or resumes; the companion stops recording while paused.
@@ -1218,7 +1284,7 @@ static void screen_handler(ClickRecognizerRef recognizer, void *context) {
     if (!up) set_running(true);
     return;
   }
-  if (!showing_map() && s_settings.mode != MODE_RUN) return;
+  if (!showing_map() && !stats_mode()) return;
   int step = up ? MAP_SCREENS - 1 : 1;
   int screen = s.screen;
   for (int tries = 0; tries < MAP_SCREENS; tries++) {
@@ -1297,41 +1363,64 @@ static void receive_chunk(int32_t offset, const uint8_t *data, uint16_t len) {
   }
 }
 
-// Copies [count] Stat values from a settings byte array; false if it doesn't hold exactly that many valid ones.
-static bool read_slots(DictionaryIterator *iter, uint32_t key, uint8_t *into, int count) {
-  Tuple *t = dict_find(iter, key);
-  if (t->length != count) return false;
-  const uint8_t *data = t->value->data;
+// Copies the activity records into [into]; their count, or 0 if the array isn't 1 to MAX_ACTIVITIES valid ones.
+static int read_activities(DictionaryIterator *iter, Activity *into) {
+  Tuple *t = dict_find(iter, SET_ACTIVITIES_KEY);
+  int count = t->length / sizeof(Activity);
+  if (t->length % sizeof(Activity) || count < 1 || count > MAX_ACTIVITIES) return 0;
+  memcpy(into, t->value->data, t->length);
   for (int i = 0; i < count; i++) {
-    if (data[i] >= STAT_COUNT) return false;
+    const uint8_t *slots = &into[i].map_slots[0][0];
+    if (into[i].name[sizeof(into[i].name) - 1] || into[i].kind > KIND_SKI) return 0;
+    for (size_t j = 0; j < sizeof(into[i].map_slots) + sizeof(into[i].stat_slots); j++) {
+      if (slots[j] >= STAT_COUNT) return 0;
+    }
+  }
+  return count;
+}
+
+// Copies the 5 zone starts; false unless they rise and stay below [max_hr].
+static bool read_zones(DictionaryIterator *iter, int32_t max_hr, uint8_t *into) {
+  Tuple *t = dict_find(iter, SET_ZONES_KEY);
+  if (t->length != 5) return false;
+  const uint8_t *data = t->value->data;
+  for (int i = 0; i < 5; i++) {
     into[i] = data[i];
+    if ((i > 0 && into[i] <= into[i - 1]) || into[i] >= max_hr) return false;
   }
   return true;
 }
 
 static void apply_settings(DictionaryIterator *iter) {
   int32_t mode = dict_find(iter, SET_MODE_KEY)->value->int32;
-  int32_t modes = dict_find(iter, SET_MODES_KEY)->value->int32;
   int32_t max_hr = dict_find(iter, SET_MAX_HR_KEY)->value->int32;
   int32_t overlay = dict_find(iter, SET_OVERLAY_KEY)->value->int32;
+  static Activity acts[MAX_ACTIVITIES];  // static: too big for the app's small stack
+  int count = read_activities(iter, acts);
   Settings next = {
     .miles = dict_find(iter, SET_MILES_KEY)->value->int32,
     .backlight = dict_find(iter, SET_BACKLIGHT_KEY)->value->int32,
     .max_hr = max_hr,
     .overlay = overlay,
-    // The activity can't change under one in progress.
-    .mode = s.started ? s_settings.mode : mode,
-    .modes = modes,
+    .mode = mode,
+    .act_count = count,
     .forwards_up = dict_find(iter, SET_FORWARDS_UP_KEY)->value->int32,
   };
-  bool ok = mode >= 0 && mode < MODE_COUNT && modes > 0 && modes < (1 << MODE_COUNT) && (modes & (1 << mode)) &&
+  bool ok = count > 0 && mode >= 0 && mode < count &&
             overlay >= 0 && overlay <= OVERLAY_CORNERS && max_hr >= 100 && max_hr <= 250 &&
-            read_slots(iter, SET_MAP_SLOTS_KEY, (uint8_t *)next.maps, sizeof(next.maps)) &&
-            read_slots(iter, SET_STATS_SLOTS_KEY, &next.stats_slots[0][0], STATS_SCREENS * STAT_SLOTS);
+            read_zones(iter, max_hr, next.zones);
   if (!ok) {
     APP_LOG(APP_LOG_LEVEL_ERROR, "invalid settings message");
     strncpy(s.error, "Invalid settings", sizeof(s.error) - 1);
     return;
+  }
+  if (s.started) {
+    // The activity can't change under one in progress.
+    next.mode = s_settings.mode;
+    next.act_count = s_settings.act_count;
+  } else {
+    memcpy(s_acts, acts, count * sizeof(Activity));
+    for (int i = 0; i < count; i++) persist_write_data(ACTIVITY_KEY + i, &s_acts[i], sizeof(Activity));
   }
   s_settings = next;
   // Kept so the layout and units are right before the phone sends them again.
@@ -1383,6 +1472,11 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     }
     s.gain_m = dict_find(iter, CO_GAIN)->value->uint32;
     s.loss_m = dict_find(iter, CO_LOSS)->value->uint32;
+    s.ski_runs = dict_find(iter, CO_SKI_RUNS)->value->uint32;
+    s.ski_down_m = dict_find(iter, CO_SKI_DOWN)->value->uint32;
+    s.ski_vert_m = dict_find(iter, CO_SKI_VERT)->value->uint32;
+    s.ski_top_cms = dict_find(iter, CO_SKI_TOP)->value->uint16;
+    s.ski_state = dict_find(iter, CO_SKI_STATE)->value->uint8;
   }
   if ((t = dict_find(iter, CO_MOVING))) s.moving_s = t->value->uint32;
   if ((t = dict_find(iter, CO_HR))) {
@@ -1511,6 +1605,7 @@ int main(void) {
   load_run();
   if (persist_exists(SETTINGS_KEY)) {
     persist_read_data(SETTINGS_KEY, &s_settings, sizeof(s_settings));
+    for (int i = 0; i < s_settings.act_count; i++) persist_read_data(ACTIVITY_KEY + i, &s_acts[i], sizeof(Activity));
     light_enable(s_settings.backlight);
   }
   s.map_page = true;

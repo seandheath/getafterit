@@ -33,12 +33,14 @@ import kotlinx.coroutines.withContext
 import org.luckyobserver.getafterit.course.CourseStore
 import org.luckyobserver.getafterit.course.LatLon
 import org.luckyobserver.getafterit.map.Line
+import org.luckyobserver.getafterit.map.PisteMap
 import org.luckyobserver.getafterit.map.TileStore
 import org.luckyobserver.getafterit.map.TileXY
 import org.luckyobserver.getafterit.map.composeView
 import org.luckyobserver.getafterit.map.tileKey
 import org.luckyobserver.getafterit.map.viewTiles
 import org.luckyobserver.getafterit.map.worldPixel
+import org.luckyobserver.getafterit.settings.Kind
 import org.luckyobserver.getafterit.settings.Settings
 import org.luckyobserver.getafterit.settings.SettingsStore
 
@@ -98,7 +100,7 @@ fun PhoneMap(course: CourseStore.Saved?, trail: List<LatLon>, modifier: Modifier
         }
         // Tiles are light whatever the theme, so the credit is dark on a light scrim.
         Text(
-            SettingsStore.get(context).attribution,
+            SettingsStore.get(context).let { s -> s.attribution + if (s.current.kind == Kind.SKI) "\n" + PisteMap.attribution(context) else "" },
             style = MaterialTheme.typography.labelSmall,
             color = Color.Black,
             modifier = Modifier.align(Alignment.BottomStart).background(Color.White.copy(alpha = 0.7f)).padding(horizontal = 6.dp, vertical = 2.dp),
@@ -113,7 +115,7 @@ private fun render(
     val center = worldPixel(centerLatLon.lat, centerLatLon.lon, ZOOM)
     val needed = viewTiles(center, 0.0, MAP_W, MAP_H)
     decoded.keys.retainAll(needed.toSet())
-    for (t in needed) if (t !in decoded) store.tile(settings, ZOOM, t.x, t.y)?.let { decoded[t] = it }
+    for (t in needed) if (t !in decoded) store.tile(settings, ZOOM, t.x, t.y, settings.current.kind == Kind.SKI)?.let { decoded[t] = it }
     if (decoded.isEmpty()) return null
     val lines = buildList {
         course?.let { add(Line(it.course.points.map { p -> worldPixel(p.lat, p.lon, ZOOM) }, COURSE_RGB, 5)) }

@@ -43,13 +43,21 @@ object OfflineMap {
     private fun mapFile(context: Context) = File(dir(context), "map.map")
     private fun themeDir(context: Context) = File(dir(context), "theme")
 
-    /** Display name of the imported map, or null when there is none. */
-    fun mapName(context: Context): String? =
-        File(dir(context), "map.name").takeIf { mapFile(context).exists() && it.exists() }?.readText()
+    /** A file the user imported: its name, size on the phone and when it was imported. */
+    class Stored(val name: String, val bytes: Long, val importedMs: Long)
 
-    /** Display name of the imported style, or null for Mapsforge's built-in one. */
-    fun themeName(context: Context): String? =
-        File(dir(context), "theme.name").takeIf { themeXml(context) != null && it.exists() }?.readText()
+    /** The imported map, or null when there is none. */
+    fun storedMap(context: Context): Stored? {
+        val name = File(dir(context), "map.name").takeIf { mapFile(context).exists() && it.exists() } ?: return null
+        return Stored(name.readText(), mapFile(context).length(), mapFile(context).lastModified())
+    }
+
+    /** The imported style, or null for Mapsforge's built-in one. */
+    fun storedTheme(context: Context): Stored? {
+        val name = File(dir(context), "theme.name").takeIf { themeXml(context) != null && it.exists() } ?: return null
+        val bytes = themeDir(context).walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        return Stored(name.readText(), bytes, name.lastModified())
+    }
 
     /** Copies a picked .map, or the .map inside a picked .zip, into app storage. */
     @Synchronized
@@ -167,7 +175,7 @@ object OfflineMap {
         }
     }
 
-    private fun displayName(context: Context, uri: Uri): String =
+    fun displayName(context: Context, uri: Uri): String =
         context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { if (it.moveToFirst()) it.getString(0) else null }
             ?: uri.lastPathSegment

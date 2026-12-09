@@ -41,8 +41,7 @@ import org.luckyobserver.getafterit.map.MapSession
 import org.luckyobserver.getafterit.metrics.RunLibrary
 import org.luckyobserver.getafterit.metrics.RunRecorder
 import org.luckyobserver.getafterit.metrics.TrackStats
-import org.luckyobserver.getafterit.settings.activityId
-import org.luckyobserver.getafterit.settings.MODE_WORKOUT
+import org.luckyobserver.getafterit.settings.Kind
 import org.luckyobserver.getafterit.settings.SettingsStore
 import java.util.UUID
 import kotlin.math.roundToInt
@@ -211,12 +210,12 @@ class PebbleListenerService : BasePebbleListenerService() {
         barometer?.let { sensors.registerListener(baroListener, it, SensorManager.SENSOR_DELAY_NORMAL) }
         updateMap()
         updateStrap()
-        if (SettingsStore.get(this).mode == MODE_WORKOUT) startWorkout()
+        if (SettingsStore.get(this).current.kind == Kind.WORKOUT) startWorkout()
     }
 
-    private fun onFix(loc: Location, speedMps: Double?) {
-        if (!RunSession.active(this) || RunSession.paused(this)) return
-        recorder.add(
+    private fun onFix(loc: Location, speedMps: Double?): Double? {
+        if (!RunSession.active(this) || RunSession.paused(this)) return null
+        return recorder.add(
             loc.time, loc.latitude, loc.longitude, speedMps,
             if (loc.hasAltitude()) loc.altitude else null, baroAltM, currentHr(),
         )
@@ -297,7 +296,7 @@ class PebbleListenerService : BasePebbleListenerService() {
 
     /** GPS and map when wanted, except in a workout, which needs neither. */
     private fun updateMap() {
-        if (needsSensors() && SettingsStore.get(this).mode != MODE_WORKOUT) mapSession.start() else mapSession.stop()
+        if (needsSensors() && SettingsStore.get(this).current.kind != Kind.WORKOUT) mapSession.start() else mapSession.stop()
     }
 
     /** Connect to the paired strap when it's wanted; otherwise disconnect. */
@@ -333,7 +332,7 @@ class PebbleListenerService : BasePebbleListenerService() {
 
     private fun pushMetrics() {
         val t = recorder.totals()
-        val pace = if (activityId(SettingsStore.get(this).mode) == "hiking") recentPaceSecPerKm(t) else currentPaceSecPerKm()
+        val pace = if (SettingsStore.get(this).current.lowStop) recentPaceSecPerKm(t) else currentPaceSecPerKm()
         val timeSec = t.movingMs / 1000
         val distM = t.distM.roundToLong()
         val gainM = t.gainM.roundToLong()
@@ -341,7 +340,10 @@ class PebbleListenerService : BasePebbleListenerService() {
         val strapHr = currentStrapBpm()
         val now = System.currentTimeMillis()
         val elapsedS = (now - (RunSession.startedAt(this) ?: now)) / 1000
-        LiveRun.stats.value = LiveRun.Stats(timeSec, distM, pace, gainM, lossM, elapsedS, currentHr(), t.avgHr, now)
+        LiveRun.stats.value = LiveRun.Stats(
+            timeSec, distM, pace, gainM, lossM, elapsedS, currentHr(), t.avgHr, now,
+            t.skiRuns, t.downhillM.roundToLong(), t.descentM.roundToLong(), t.topMps, t.skiState,
+        )
         coroutineScope.launch {
             PebbleMessenger.sendMetrics(
                 context = this@PebbleListenerService,
@@ -351,6 +353,7 @@ class PebbleListenerService : BasePebbleListenerService() {
                 gainM = gainM,
                 lossM = lossM,
                 strapHr = strapHr,
+                ski = t,
             )
         }
     }
@@ -378,8 +381,12 @@ class PebbleListenerService : BasePebbleListenerService() {
         data[Keys.ZOOM]?.let { mapSession.setView(it.asInt(), data[Keys.SCROLL_X]?.asInt() ?: 0, data[Keys.SCROLL_Y]?.asInt() ?: 0) }
         data[Keys.MODE]?.let {
             val settings = SettingsStore.get(this)
-            if (it.asInt() != settings.mode) {
-                SettingsStore.save(this, settings.copy(mode = it.asInt()))
+            // The watch counts in the list it was last sent; one changed since is sent again on that change.
+            val picked = settings.watchActivities.getOrNull(it.asInt())
+            if (picked == null) {
+                Log.w(TAG, "watch picked activity ${it.asInt()} of ${settings.watchActivities.size}")
+            } else if (picked.id != settings.current.id) {
+                SettingsStore.save(this, settings.copy(activity = picked.id))
                 updateMap()
             }
         }
@@ -438,7 +445,7 @@ class PebbleListenerService : BasePebbleListenerService() {
             RunSession.setPaused(this, true)
             val saved = withContext(Dispatchers.IO) {
                 // The watch and phone only change the activity between recordings.
-                recorder.finish(RunLibrary.dir(this@PebbleListenerService), activityId(SettingsStore.get(this@PebbleListenerService).mode))
+                recorder.finish(RunLibrary.dir(this@PebbleListenerService), SettingsStore.get(this@PebbleListenerService).current.id)
             }
             Log.d(TAG, "run stopped, saved to ${saved?.name}")
             RunSession.clear(this)

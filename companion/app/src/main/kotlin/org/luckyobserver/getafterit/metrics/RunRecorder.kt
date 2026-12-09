@@ -16,18 +16,26 @@ import java.util.Locale
 class RunRecorder(context: Context, private val climbStepM: Double) {
     private val current = File(context.filesDir, CURRENT)
     private var stats = TrackStats(climbStepM)
+    private var ski = SkiTracker()
     private var lastEle: Double? = null
     private var lastPos: LatLon? = null
     private var baroOffset: Double? = null
     private var hrSum = 0L
     private var hrCount = 0
 
-    /** A snapshot of the totals so far; [avgHr] is null before the first heart rate. */
-    data class Totals(val distM: Double, val movingMs: Long, val gainM: Double, val lossM: Double, val avgHr: Int?)
-
-    @Synchronized fun totals() = Totals(
-        stats.distM, stats.movingMs, stats.gainM, stats.lossM, if (hrCount == 0) null else (hrSum / hrCount).toInt(),
+    /** A snapshot of the totals so far; [avgHr] is null before the first heart rate. The ski figures are as if skiing. */
+    data class Totals(
+        val distM: Double, val movingMs: Long, val gainM: Double, val lossM: Double, val avgHr: Int?,
+        val skiRuns: Int, val downhillM: Double, val descentM: Double, val topMps: Double, val skiState: SkiState,
     )
+
+    @Synchronized fun totals(): Totals {
+        val runs = ski.runs
+        return Totals(
+            stats.distM, stats.movingMs, stats.gainM, stats.lossM, if (hrCount == 0) null else (hrSum / hrCount).toInt(),
+            runs.size, runs.sumOf { it.distM }, runs.sumOf { it.dropM }, runs.maxOfOrNull { it.topMps } ?: 0.0, ski.state,
+        )
+    }
 
     @Synchronized fun start() {
         current.delete()
@@ -40,10 +48,12 @@ class RunRecorder(context: Context, private val climbStepM: Double) {
         current.forEachLine { line ->
             if (line.isEmpty()) {
                 stats.newSegment()
+                ski.newSegment()
                 return@forEachLine
             }
             val p = parse(line)
             stats.add(p)
+            ski.add(p)
             countHr(p.hr)
             lastEle = p.eleM ?: lastEle
             lastPos = LatLon(p.lat, p.lon)
@@ -57,14 +67,15 @@ class RunRecorder(context: Context, private val climbStepM: Double) {
     @Synchronized fun pause() {
         current.appendText("\n")
         stats.newSegment()
+        ski.newSegment()
     }
 
     /**
      * Records a fix. Elevation comes from the barometer when the phone has one,
      * levelled to the GPS altitude (or, after a restart, to the last recorded
-     * elevation) since standard-atmosphere altitude is off by the weather.
+     * elevation) since standard-atmosphere altitude is off by the weather. Returns the elevation recorded.
      */
-    @Synchronized fun add(timeMs: Long, lat: Double, lon: Double, speedMps: Double?, gpsAltM: Double?, baroAltM: Double?, hr: Int?) {
+    @Synchronized fun add(timeMs: Long, lat: Double, lon: Double, speedMps: Double?, gpsAltM: Double?, baroAltM: Double?, hr: Int?): Double? {
         val ele = if (baroAltM == null) gpsAltM else {
             val offset = baroOffset ?: ((lastEle ?: gpsAltM ?: baroAltM) - baroAltM).also { baroOffset = it }
             baroAltM + offset
@@ -72,9 +83,11 @@ class RunRecorder(context: Context, private val climbStepM: Double) {
         val p = TrackPoint(timeMs, lat, lon, speedMps, ele, hr)
         current.appendText(format(p) + "\n")
         stats.add(p)
+        ski.add(p)
         countHr(hr)
         lastEle = ele ?: lastEle
         lastPos = LatLon(lat, lon)
+        return ele
     }
 
     /** Saves the run as GPX of [activity] (a GPX `<type>` such as "running") and returns it; null when no point was recorded. */
@@ -98,6 +111,7 @@ class RunRecorder(context: Context, private val climbStepM: Double) {
 
     private fun reset() {
         stats = TrackStats(climbStepM)
+        ski = SkiTracker()
         lastEle = null
         lastPos = null
         baroOffset = null

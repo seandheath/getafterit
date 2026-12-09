@@ -8,6 +8,9 @@ import io.rebble.pebblekit2.common.model.PebbleDictionary
 import io.rebble.pebblekit2.common.model.PebbleDictionaryItem
 import io.rebble.pebblekit2.common.model.TransmissionResult
 import java.util.UUID
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
+import org.luckyobserver.getafterit.metrics.RunRecorder
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -139,6 +142,7 @@ object PebbleMessenger {
      * - paceSecPerKm: filtered GPS speed as pace, capped at 3600 by the caller.
      * - timeSec:      moving time.
      * - distM, gainM, lossM: whole meters.
+     * - ski: its ski figures, for the watch's ski stats.
      */
     suspend fun sendMetrics(
         context: Context,
@@ -148,6 +152,7 @@ object PebbleMessenger {
         gainM: Long,
         lossM: Long,
         strapHr: Int?,
+        ski: RunRecorder.Totals,
     ) {
         val dict = buildMap<UInt, PebbleDictionaryItem> {
             paceSecPerKm?.let {
@@ -158,6 +163,11 @@ object PebbleMessenger {
             put(Keys.GAIN, PebbleDictionaryItem.UInt32(gainM))
             put(Keys.LOSS, PebbleDictionaryItem.UInt32(lossM))
             strapHr?.let { put(Keys.HR, PebbleDictionaryItem.UInt16(it)) }
+            put(Keys.SKI_RUNS, PebbleDictionaryItem.UInt32(ski.skiRuns.toLong()))
+            put(Keys.SKI_DOWN, PebbleDictionaryItem.UInt32(ski.downhillM.roundToLong()))
+            put(Keys.SKI_VERT, PebbleDictionaryItem.UInt32(ski.descentM.roundToLong()))
+            put(Keys.SKI_TOP, PebbleDictionaryItem.UInt16((ski.topMps * 100).roundToInt()))
+            put(Keys.SKI_STATE, PebbleDictionaryItem.UInt8(ski.skiState.ordinal))
         }
         send(context, dict)
     }

@@ -29,9 +29,14 @@ class ActivityDetail(
     val samples: List<Sample>,
     val splits: List<Split>,
     val climbs: List<Climb>,
-    /** Time in heart rate zones 1-5 (under 60, 60-70, 70-80, 80-90, 90%+ of max). */
+    /** Time in heart rate zones 1-5. */
     val zoneMs: LongArray,
+    /** The bpm each zone started at for [zoneMs]. */
+    val zoneStarts: List<Int>,
     val pauses: List<Pause>,
+    /** As if the activity were skiing; only shown for ski activities. */
+    val skiRuns: List<SkiRun>,
+    val skiLifts: List<SkiLift>,
 )
 
 private const val PACE_WINDOW_MS = 60_000L
@@ -42,30 +47,34 @@ private const val CLIMB_DROP_M = 10.0
 // Heart rate counts toward a zone only across short gaps, like moving time.
 private const val ZONE_GAP_MS = 10_000L
 
-/** Breaks [track] down by [splitM] (a mile or a km) with heart rate zones from [maxHr]. */
-fun analyze(track: Track, splitM: Double, maxHr: Int): ActivityDetail {
+/** Breaks [track] down by [splitM] (a mile or a km) with heart rate zones starting at [zoneStarts] bpm. */
+fun analyze(track: Track, splitM: Double, zoneStarts: List<Int>): ActivityDetail {
     val stats = TrackStats(CLIMB_STEP_M)
     val samples = mutableListOf<Sample>()
     val pauses = mutableListOf<Pause>()
     val splits = mutableListOf<Split>()
     var splitStart = Mark(stats)
     val splitHr = mutableListOf<Int>()
-    val zoneMs = LongArray(5)
+    val zoneMs = LongArray(zoneStarts.size)
+    val ski = SkiTracker()
 
     track.segments.forEachIndexed { i, segment ->
         if (i > 0) {
             stats.newSegment()
+            ski.newSegment()
             samples.lastOrNull()?.let { pauses += Pause(it, segment.first().timeMs - it.point.timeMs) }
         }
         var prev: TrackPoint? = null
         for (p in segment) {
             stats.add(p)
+            ski.add(p)
             val sample = Sample(p, stats.distM, stats.movingMs, null)
             samples += sample.copy(paceSKm = recentPace(samples, sample))
             p.hr?.let { hr ->
                 splitHr += hr
                 val dt = prev?.let { p.timeMs - it.timeMs } ?: 0L
-                if (dt <= ZONE_GAP_MS) zoneMs[zone(hr, maxHr)] += dt
+                // Below zone 1 counts as zone 1, as on the watch.
+                if (dt <= ZONE_GAP_MS) zoneMs[(zoneStarts.count { hr >= it } - 1).coerceAtLeast(0)] += dt
             }
             prev = p
             if (stats.distM - splitStart.distM >= splitM) {
@@ -76,7 +85,8 @@ fun analyze(track: Track, splitM: Double, maxHr: Int): ActivityDetail {
         }
     }
     if (stats.distM - splitStart.distM >= 1) splits += split(stats, splitStart, splitHr)
-    return ActivityDetail(samples, splits, climbs(samples), zoneMs, pauses)
+    ski.finish()
+    return ActivityDetail(samples, splits, climbs(samples), zoneMs, zoneStarts, pauses, ski.runs, ski.lifts)
 }
 
 /** The totals where a split starts. */
@@ -94,8 +104,6 @@ private fun split(stats: TrackStats, start: Mark, hr: List<Int>) = Split(
     lossM = stats.lossM - start.lossM,
     avgHr = if (hr.isEmpty()) null else hr.average().roundToInt(),
 )
-
-private fun zone(hr: Int, maxHr: Int) = ((hr * 100 / maxHr - 50) / 10).coerceIn(0, 4)
 
 /** Moving time over distance across the last [PACE_WINDOW_MS] of moving time before [now]. */
 private fun recentPace(before: List<Sample>, now: Sample): Int? {

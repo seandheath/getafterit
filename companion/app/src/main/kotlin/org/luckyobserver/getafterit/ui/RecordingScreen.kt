@@ -47,6 +47,9 @@ import org.luckyobserver.getafterit.R
 import org.luckyobserver.getafterit.course.CourseStore
 import org.luckyobserver.getafterit.course.LatLon
 import org.luckyobserver.getafterit.pebble.LiveRun
+import org.luckyobserver.getafterit.settings.Activity
+import org.luckyobserver.getafterit.metrics.SkiState
+import org.luckyobserver.getafterit.settings.Kind
 
 /** Same as holding Up on the watch's paused screen. */
 private const val STOP_HOLD_MS = 2000
@@ -61,8 +64,7 @@ fun RecordingScreen(
     nowMs: Long,
     miles: Boolean,
     paused: Boolean,
-    /** [org.luckyobserver.getafterit.settings.activityId] of the activity: "running", "hiking" or "workout". */
-    activity: String,
+    activity: Activity,
     onStop: () -> Unit,
     onSettings: () -> Unit,
 ) {
@@ -71,21 +73,23 @@ fun RecordingScreen(
         view.keepScreenOn = true
         onDispose { view.keepScreenOn = false }
     }
-    val (title, noun) = when (activity) {
-        "hiking" -> "Hiking" to "hike"
-        "workout" -> "Workout" to "workout"
-        else -> "Running" to "run"
-    }
+    val workout = activity.kind == Kind.WORKOUT
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        if (activity != "workout") PhoneMap(course, trail, Modifier.fillMaxSize())
+        if (!workout) PhoneMap(course, trail, Modifier.fillMaxSize())
 
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(12.dp)) {
             Surface(
                 shape = CircleShape,
                 color = if (paused) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.primaryContainer,
             ) {
-                Text(if (paused) "Paused" else title, style = MaterialTheme.typography.titleMedium,
+                val skiState = stats?.skiState?.takeIf { activity.kind == Kind.SKI }
+                val state = when (skiState) {
+                    SkiState.RUN -> " · on a run"
+                    SkiState.LIFT -> " · on a lift"
+                    else -> ""
+                }
+                Text(if (paused) "Paused" else activity.name + state, style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             }
             Spacer(Modifier.weight(1f))
@@ -102,17 +106,27 @@ fun RecordingScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.navigationBarsPadding().padding(horizontal = 20.dp, vertical = 16.dp),
             ) {
-                if (activity == "workout") {
+                if (workout) {
                     Stat("Time", stats?.let { formatDuration(it.elapsedS) } ?: "--", MaterialTheme.typography.displayLarge)
                     StatRow(
                         "Heart rate" to (stats?.hr?.toString() ?: "--"),
                         "Average HR" to (stats?.avgHr?.toString() ?: "--"),
                     )
+                } else if (activity.kind == Kind.SKI) {
+                    Stat("Speed", formatSpeed(stats?.paceSKm, miles), MaterialTheme.typography.displayLarge)
+                    StatRow(
+                        "Runs" to (stats?.skiRuns?.toString() ?: "--"),
+                        "Vertical" to (stats?.let { "-" + formatElevation(it.descentM, miles) } ?: "--"),
+                    )
+                    StatRow(
+                        "Top speed" to (stats?.let { formatSpeedMps(it.topMps, miles) } ?: "--"),
+                        "Downhill" to (stats?.let { formatDistance(it.downhillM.toDouble(), miles) } ?: "--"),
+                    )
                 } else {
                     Stat("Moving time", stats?.let { formatDuration(it.movingS) } ?: "--", MaterialTheme.typography.displayLarge)
                     StatRow(
                         "Distance" to (stats?.let { formatDistance(it.distM.toDouble(), miles) } ?: "--"),
-                        "Pace" to formatPace(stats?.paceSKm, miles),
+                        if (activity.speed) "Speed" to formatSpeed(stats?.paceSKm, miles) else "Pace" to formatPace(stats?.paceSKm, miles),
                     )
                     StatRow(
                         "Climb" to (stats?.let { "+" + formatElevation(it.gainM, miles) } ?: "--"),
@@ -125,7 +139,7 @@ fun RecordingScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                HoldToStop("Hold to stop $noun", onStop)
+                HoldToStop("Hold to stop ${activity.name.lowercase()}", onStop)
             }
         }
     }

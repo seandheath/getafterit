@@ -24,9 +24,7 @@ import org.luckyobserver.getafterit.pebble.Keys
 import org.luckyobserver.getafterit.pebble.LiveRun
 import org.luckyobserver.getafterit.pebble.PebbleMessenger
 import org.luckyobserver.getafterit.pebble.RunSession
-import org.luckyobserver.getafterit.settings.activityId
-import org.luckyobserver.getafterit.settings.followsCourse
-import org.luckyobserver.getafterit.settings.showsMap
+import org.luckyobserver.getafterit.settings.Kind
 import org.luckyobserver.getafterit.settings.SettingsStore
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -35,12 +33,13 @@ import kotlin.math.roundToInt
  * The phone's GPS, while the watchapp is open or a run is recording, and the
  * watch's map: the course and the run's breadcrumb trail, rendered from cached
  * tiles and sent as GColor8 images in [CHUNK]-byte pieces. Between images only
- * the marker moves. Each fix also goes to [onRunFix] with the filtered speed.
+ * the marker moves. Each fix also goes to [onRunFix] with the filtered speed; it returns the
+ * elevation the run recorded, or null when not recording.
  */
 class MapSession(
     private val context: Context,
     private val scope: CoroutineScope,
-    private val onRunFix: (Location, Double?) -> Unit,
+    private val onRunFix: (Location, Double?) -> Double?,
 ) {
 
     private class View(
@@ -113,14 +112,21 @@ class MapSession(
         val fix = LatLon(loc.latitude, loc.longitude)
         lastFix = fix
         val atMs = loc.elapsedRealtimeNanos / 1_000_000
-        val stoppedMps = if (activityId(SettingsStore.get(context).mode) == "hiking") PaceFilter.HIKING_STOPPED_MPS else PaceFilter.STOPPED_MPS
-        val speed = paceFilter.onFix(atMs, if (loc.hasSpeed()) loc.speed else null, loc.accuracy, stoppedMps)
+        val activity = SettingsStore.get(context).current
+        val stoppedMps = if (activity.lowStop) PaceFilter.HIKING_STOPPED_MPS else PaceFilter.STOPPED_MPS
+        val speed = paceFilter.onFix(atMs, if (loc.hasSpeed()) loc.speed else null, loc.accuracy, stoppedMps,
+            when {
+                activity.kind == Kind.SKI -> PaceFilter.SKI_MAX_SPEED_MPS
+                activity.speed -> PaceFilter.FAST_MAX_SPEED_MPS
+                else -> PaceFilter.MAX_SPEED_MPS
+            })
         LiveRun.speed = LiveRun.Speed(speed, atMs)
-        onRunFix(loc, speed)
+        // The recorded elevation is the barometer's, which ski runs and climb are counted from.
+        val recordedEle = onRunFix(loc, speed)
         if (loc.hasBearing() && loc.speed > MOVING_SPEED_MPS) heading = loc.bearing.toDouble()
         updateTrail(fix)
         val msg = mutableMapOf<UInt, PebbleDictionaryItem>(Keys.FIX to PebbleDictionaryItem.UInt8(1))
-        if (loc.hasAltitude()) msg[Keys.ELEV] = PebbleDictionaryItem.Int32(loc.altitude.roundToInt())
+        (recordedEle ?: loc.altitude.takeIf { loc.hasAltitude() })?.let { msg[Keys.ELEV] = PebbleDictionaryItem.Int32(it.roundToInt()) }
         val p = course()?.course?.progress(fix)
         LiveRun.remainingM.value = p?.remainingM
         if (!RunSession.watchAppOpen) {
@@ -155,11 +161,11 @@ class MapSession(
 
     private fun forwardsUp() = SettingsStore.get(context).forwardsUp
 
-    // Run keeps the GPS for pace and distance but shows no map.
-    private fun drawsMap() = showsMap(SettingsStore.get(context).mode)
+    // An activity without a map keeps the GPS for pace and distance but shows no map.
+    private fun drawsMap() = SettingsStore.get(context).current.map
 
-    // Only the Track activities follow the loaded course; Record ones just record the breadcrumb.
-    private fun course() = if (followsCourse(SettingsStore.get(context).mode)) CourseStore.get(context) else null
+    // The loaded course is followed only when picked on the Start screen; otherwise just the breadcrumb.
+    private fun course() = if (SettingsStore.get(context).followRoute) CourseStore.get(context) else null
 
     private fun mapHeading(): Double = scrollHeading ?: if (forwardsUp()) heading ?: 0.0 else 0.0
 
@@ -198,7 +204,7 @@ class MapSession(
             val center = World(here.x + offset.x, here.y + offset.y)
             val tileList = viewTiles(center, h, W, H)
             val loaded = withContext(Dispatchers.IO) {
-                tileList.mapNotNull { t -> tiles.tile(settings, z, t.x, t.y)?.let { t to it } }.toMap()
+                tileList.mapNotNull { t -> tiles.tile(settings, z, t.x, t.y, settings.current.kind == Kind.SKI)?.let { t to it } }.toMap()
             }
             if (loaded.isEmpty()) {
                 // Usually no signal; don't hit the network again on every fix.

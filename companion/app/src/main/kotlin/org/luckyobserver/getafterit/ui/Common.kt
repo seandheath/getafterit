@@ -61,9 +61,11 @@ fun EmptyState(icon: Int, title: String, body: String, action: String, onAction:
     }
 }
 
-/** Asks for a new name for [from]; names in [taken] (other than [from]) are refused. */
+/** Asks for a new name for [from]; names in [taken] (other than [from]) are refused. [action] labels the confirm button. */
 @Composable
-fun RenameDialog(title: String, from: String, taken: List<String>, onDismiss: () -> Unit, onRename: (String) -> Unit) {
+fun RenameDialog(
+    title: String, from: String, taken: List<String>, onDismiss: () -> Unit, action: String = "Rename", onRename: (String) -> Unit,
+) {
     var to by remember { mutableStateOf(from) }
     val name = to.trim()
     val problem = when {
@@ -84,7 +86,7 @@ fun RenameDialog(title: String, from: String, taken: List<String>, onDismiss: ()
                 supportingText = { problem?.let { Text(it) } },
             )
         },
-        confirmButton = { TextButton(enabled = problem == null, onClick = { onRename(name) }) { Text("Rename") } },
+        confirmButton = { TextButton(enabled = problem == null, onClick = { onRename(name) }) { Text(action) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

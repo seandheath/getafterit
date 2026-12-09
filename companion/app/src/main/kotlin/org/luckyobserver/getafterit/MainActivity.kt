@@ -7,7 +7,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
-import android.provider.Settings
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -58,6 +57,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.xml.sax.SAXException
 import java.io.IOException
+import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeParseException
 import org.luckyobserver.getafterit.cdm.CdmManager
 import org.luckyobserver.getafterit.course.CourseStore
@@ -65,18 +66,18 @@ import org.luckyobserver.getafterit.course.parseGpx
 import org.luckyobserver.getafterit.hr.StrapStore
 import org.luckyobserver.getafterit.ui.StrapState
 import org.luckyobserver.getafterit.map.OfflineMap
+import org.luckyobserver.getafterit.map.PisteMap
 import org.luckyobserver.getafterit.metrics.ActivityDetail
 import org.luckyobserver.getafterit.metrics.RunLibrary
 import org.luckyobserver.getafterit.metrics.Track
 import org.luckyobserver.getafterit.metrics.analyze
+import org.luckyobserver.getafterit.metrics.skiDays
 import org.luckyobserver.getafterit.metrics.readTracks
 import org.luckyobserver.getafterit.ui.ActivityScreen
 import org.luckyobserver.getafterit.ui.METERS_PER_MILE
 import org.luckyobserver.getafterit.metrics.RunSummary
 import org.luckyobserver.getafterit.ui.OfflineMapState
-import org.luckyobserver.getafterit.settings.MODE_RUN
-import org.luckyobserver.getafterit.settings.activityId
-import org.luckyobserver.getafterit.settings.MODE_NAMES
+import org.luckyobserver.getafterit.settings.Settings
 import org.luckyobserver.getafterit.settings.SettingsStore
 import org.luckyobserver.getafterit.ui.SettingsScreen
 import org.luckyobserver.getafterit.pebble.PebbleListenerService
@@ -255,13 +256,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun deleteRun(run: RunSummary) {
-        hiddenRuns = hiddenRuns + run.file
+        hiddenRuns = hiddenRuns + run.parts
         lifecycleScope.launch {
             if (deleteStands(run.title)) {
-                withContext(Dispatchers.IO) { RunLibrary.delete(this@MainActivity, run.file) }
+                withContext(Dispatchers.IO) { run.parts.forEach { RunLibrary.delete(this@MainActivity, it) } }
                 refreshHistory()
             }
-            hiddenRuns = hiddenRuns - run.file
+            hiddenRuns = hiddenRuns - run.parts.toSet()
         }
     }
 
@@ -269,9 +270,10 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.OpenDocument()
     ) { uri -> if (uri != null) loadCourse(uri) }
 
-    private var offlineMapName by mutableStateOf<String?>(null)
-    private var offlineThemeName by mutableStateOf<String?>(null)
+    private var offlineMap by mutableStateOf<OfflineMap.Stored?>(null)
+    private var offlineTheme by mutableStateOf<OfflineMap.Stored?>(null)
     private var offlineStatus by mutableStateOf<String?>(null)
+    private var pistes by mutableStateOf<OfflineMap.Stored?>(null)
 
     private val openMapLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -280,6 +282,10 @@ class MainActivity : ComponentActivity() {
     private val openThemeLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri -> if (uri != null) importOffline("style") { OfflineMap.importTheme(this, uri) } }
+
+    private val openPistesLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) importOffline("trail map") { PisteMap.import(this, uri) } }
 
     // The files come from the user, so a bad one is reported on screen rather than crashing.
     private fun importOffline(what: String, import: () -> Unit) {
@@ -300,8 +306,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refreshOfflineNames() {
-        offlineMapName = OfflineMap.mapName(this)
-        offlineThemeName = OfflineMap.themeName(this)
+        offlineMap = OfflineMap.storedMap(this)
+        offlineTheme = OfflineMap.storedTheme(this)
+        pistes = PisteMap.stored(this)
     }
 
     /**
@@ -331,13 +338,13 @@ class MainActivity : ComponentActivity() {
         startService(Intent(this, PebbleListenerService::class.java).setAction(PebbleListenerService.ACTION_SETTINGS_CHANGED))
     }
 
-    private var mode by mutableStateOf(MODE_RUN)
+    // Read again every second, as the watch can pick the activity too; first read in onCreate.
+    private var settings by mutableStateOf(Settings())
 
-    private fun onModePicked(picked: Int) {
-        val saved = SettingsStore.get(this).copy(mode = picked)
-        SettingsStore.save(this, saved)
-        mode = picked
-        lifecycleScope.launch { PebbleMessenger.send(this@MainActivity, saved.toWatch()) }
+    private fun saveSettings(next: Settings) {
+        SettingsStore.save(this, next)
+        settings = next
+        lifecycleScope.launch { PebbleMessenger.send(this@MainActivity, next.toWatch()) }
         settingsChanged()
     }
 
@@ -351,6 +358,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        settings = SettingsStore.get(this)
         // targetSdk=35 forces edge-to-edge on Android 15+ (no opt-out via
         // setDecorFitsSystemWindows — that's a no-op when enforced). Insets
         // are consumed at the screen level via WindowInsets.safeDrawing in
@@ -408,7 +416,7 @@ class MainActivity : ComponentActivity() {
                 "Allow network", "Map tiles are downloaded from the internet. Turn on Network in the app's permissions.",
                 "Open app settings",
             ) {
-                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+                startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
             })
             if (!paired) add(SetupItem(
                 "Pair the watch for background access",
@@ -501,7 +509,7 @@ class MainActivity : ComponentActivity() {
                 delay(1000)
                 nowMs = System.currentTimeMillis()
                 refreshRunState()
-                mode = SettingsStore.get(this@MainActivity).mode  // the watch can change it too
+                settings = SettingsStore.get(this@MainActivity)
                 if (++tick % 5 == 0) refreshPebbleConnection()
             }
         }
@@ -514,8 +522,8 @@ class MainActivity : ComponentActivity() {
             SettingsScreen(
                 initial = SettingsStore.get(this),
                 offline = OfflineMapState(
-                    mapName = offlineMapName,
-                    themeName = offlineThemeName,
+                    map = offlineMap,
+                    theme = offlineTheme,
                     status = offlineStatus,
                     onPickMap = { openMapLauncher.launch(arrayOf("*/*")) },
                     onPickTheme = { openThemeLauncher.launch(arrayOf("*/*")) },
@@ -524,6 +532,12 @@ class MainActivity : ComponentActivity() {
                         refreshOfflineNames()
                     },
                     onOpenPage = { startActivity(Intent(Intent.ACTION_VIEW, it.toUri())) },
+                    pistes = pistes,
+                    onPickPistes = { openPistesLauncher.launch(arrayOf("*/*")) },
+                    onClearPistes = {
+                        PisteMap.clear(this)
+                        refreshOfflineNames()
+                    },
                 ),
                 strap = StrapState(
                     name = strapName,
@@ -536,7 +550,7 @@ class MainActivity : ComponentActivity() {
                 ),
                 onChange = { saved ->
                     SettingsStore.save(this, saved)
-                    mode = saved.mode
+                    settings = saved
                     lifecycleScope.launch { PebbleMessenger.send(this@MainActivity, saved.toWatch()) }
                     settingsChanged()
                 },
@@ -548,13 +562,14 @@ class MainActivity : ComponentActivity() {
             ActivityScreen(
                 run = run,
                 miles = miles,
+                settings = settings,
                 load = { loadDetail(run) },
                 onBack = { openRun = null },
                 onShare = { shareRun(run) },
                 onSaveAsRoute = { saveAsRoute(run) },
                 onRename = { title ->
                     lifecycleScope.launch {
-                        withContext(Dispatchers.IO) { RunLibrary.rename(this@MainActivity, run.file, title) }
+                        withContext(Dispatchers.IO) { run.parts.forEach { RunLibrary.rename(this@MainActivity, it, title) } }
                         openRun = run.copy(title = title)
                         refreshHistory()
                     }
@@ -575,7 +590,7 @@ class MainActivity : ComponentActivity() {
                 nowMs = nowMs,
                 miles = miles,
                 paused = runPaused,
-                activity = activityId(mode),
+                activity = settings.current,
                 onStop = ::onStopTapped,
                 onSettings = { showSettings = true },
             )
@@ -629,9 +644,11 @@ class MainActivity : ComponentActivity() {
             }
             when (tab) {
                 Tab.START -> StartScreen(
-                    mode = mode,
-                    enabledModes = MODE_NAMES.indices.filter { SettingsStore.get(this).modeEnabled(it) },
-                    onModePicked = ::onModePicked,
+                    activities = settings.watchActivities,
+                    picked = settings.current,
+                    onPick = { saveSettings(settings.copy(activity = it.id)) },
+                    followRoute = settings.followRoute,
+                    onNoRoute = { saveSettings(settings.copy(followRoute = false)) },
                     watchConnected = pebbleConnected,
                     course = course,
                     courseError = courseError,
@@ -641,8 +658,12 @@ class MainActivity : ComponentActivity() {
                         CourseStore.pick(this, it)
                         course = CourseStore.get(this)
                         courseError = null
+                        saveSettings(settings.copy(followRoute = true))
                     },
-                    onImportRoute = { openCourseLauncher.launch(arrayOf("*/*")) },
+                    onImportRoute = {
+                        saveSettings(settings.copy(followRoute = true))
+                        openCourseLauncher.launch(arrayOf("*/*"))
+                    },
                     onStart = ::onStartTapped,
                     modifier = content,
                 )
@@ -665,8 +686,9 @@ class MainActivity : ComponentActivity() {
                     modifier = content,
                 )
                 Tab.HISTORY -> HistoryScreen(
-                    runs = history.filter { it.file !in hiddenRuns },
+                    runs = skiDays(history.filter { it.file !in hiddenRuns }, settings::isSki, ZoneId.systemDefault()),
                     miles = miles,
+                    settings = settings,
                     importProblems = importProblems,
                     onImportFolder = { importFolderLauncher.launch(null) },
                     onShareRun = ::shareRun,
@@ -686,23 +708,27 @@ class MainActivity : ComponentActivity() {
             .setAction(PebbleListenerService.ACTION_START))
     }
 
-    /** Offers a saved run's GPX to other apps (Strava, Files...). */
+    /** Offers a saved run's GPX (each part's, for a ski day) to other apps (Strava, Files...). */
     private fun shareRun(run: RunSummary) {
-        val file = File(RunLibrary.dir(this), run.file)
-        val uri = FileProvider.getUriForFile(this, "$packageName.files", file)
-        val send = Intent(Intent.ACTION_SEND)
+        val uris = run.parts.map { FileProvider.getUriForFile(this, "$packageName.files", File(RunLibrary.dir(this), it)) }
+        val send = (if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris.single())
+            else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris)))
             .setType("application/gpx+xml")
-            .putExtra(Intent.EXTRA_STREAM, uri)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         startActivity(Intent.createChooser(send, run.title))
     }
 
+    /** A ski day's parts are analyzed as one track, the time between them a pause. */
     private suspend fun loadDetail(run: RunSummary): ActivityDetail = withContext(Dispatchers.IO) {
-        val file = File(RunLibrary.dir(this@MainActivity), run.file)
-        var track: Track? = null
-        file.inputStream().use { input -> readTracks(file.name, input) { if (track == null) track = it } }
+        val tracks = run.parts.map { name ->
+            val file = File(RunLibrary.dir(this@MainActivity), name)
+            var track: Track? = null
+            file.inputStream().use { input -> readTracks(file.name, input) { if (track == null) track = it } }
+            track!!
+        }
+        val track = tracks.first().copy(segments = tracks.flatMap { it.segments })
         val settings = SettingsStore.get(this@MainActivity)
-        analyze(track!!, if (settings.miles) METERS_PER_MILE else 1000.0, settings.maxHr)
+        analyze(track, if (settings.miles) METERS_PER_MILE else 1000.0, settings.zoneStarts(LocalDate.now()))
     }
 
     /** Adds a recorded activity's track to the saved routes, to follow later. */
@@ -710,7 +736,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             val message = withContext(Dispatchers.IO) {
                 try {
-                    val points = File(RunLibrary.dir(this@MainActivity), run.file).inputStream().use { parseGpx(it) }
+                    val points = run.parts.flatMap { File(RunLibrary.dir(this@MainActivity), it).inputStream().use { input -> parseGpx(input) } }
                     CourseStore.save(this@MainActivity, run.title, points)
                     "Saved ${run.title} to the saved routes."
                 } catch (e: IllegalArgumentException) {

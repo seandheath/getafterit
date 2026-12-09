@@ -2,6 +2,7 @@ package org.luckyobserver.getafterit.pebble
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.luckyobserver.getafterit.course.LatLon
+import org.luckyobserver.getafterit.metrics.SkiState
 
 /** The current run's numbers for the phone screen. */
 object LiveRun {
@@ -17,6 +18,12 @@ object LiveRun {
         val hr: Int?,
         val avgHr: Int?,
         val atMs: Long,
+        /** As if skiing: runs so far, their distance and drop, the top speed on them, and what's happening now. */
+        val skiRuns: Int,
+        val downhillM: Long,
+        val descentM: Long,
+        val topMps: Double,
+        val skiState: SkiState,
     )
 
     /** Null until the first update of a run, and after it stops. */

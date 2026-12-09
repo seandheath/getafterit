@@ -60,6 +60,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.luckyobserver.getafterit.R
 import org.luckyobserver.getafterit.map.Line
+import org.luckyobserver.getafterit.map.PisteMap
 import org.luckyobserver.getafterit.map.TileStore
 import org.luckyobserver.getafterit.map.World
 import org.luckyobserver.getafterit.map.composeView
@@ -68,7 +69,9 @@ import org.luckyobserver.getafterit.map.worldPixel
 import org.luckyobserver.getafterit.metrics.ActivityDetail
 import org.luckyobserver.getafterit.metrics.RunSummary
 import org.luckyobserver.getafterit.metrics.Sample
+import org.luckyobserver.getafterit.metrics.SkiRun
 import org.luckyobserver.getafterit.metrics.TrackPoint
+import org.luckyobserver.getafterit.settings.ACTIVITY_PALETTE
 import org.luckyobserver.getafterit.settings.Settings
 import org.luckyobserver.getafterit.settings.SettingsStore
 import java.time.Instant
@@ -79,19 +82,27 @@ import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 private val DATE = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.FULL, FormatStyle.SHORT).withZone(ZoneId.systemDefault())
+private val TIME = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withZone(ZoneId.systemDefault())
 private const val MAP_W = 720
 private const val MAP_H = 480
 private const val TRACK_RGB = 0x0060FF
+// A ski day: lifts and the walks between runs thin and grey, each run in its own color.
+private const val LIFT_RGB = 0x707070
+private val RUN_COLORS = ACTIVITY_PALETTE.filter { it != ACTIVITY_PALETTE.last() }
 // Charts draw at most this many points; more only blurs at phone widths.
 private const val CHART_POINTS = 400
-private val ZONE_NAMES = listOf("Z1 under 60%", "Z2 60-70%", "Z3 70-80%", "Z4 80-90%", "Z5 90%+")
 
-/** One activity: map, totals, charts sharing a scrub cursor with the map, splits, climbs, heart rate zones and pauses. */
+/**
+ * One activity: map, totals, charts sharing a scrub cursor with the map, splits, climbs, heart rate zones and pauses;
+ * for skiing, its runs instead of splits and climbs.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ActivityScreen(
     run: RunSummary,
     miles: Boolean,
+    /** For the activity's name, whether it's a workout and whether it shows speed. */
+    settings: Settings,
     load: suspend () -> ActivityDetail,
     onBack: () -> Unit,
     onShare: () -> Unit,
@@ -103,7 +114,10 @@ fun ActivityScreen(
     val detail by produceState<ActivityDetail?>(null, run.file) { value = load() }
     var cursor by remember { mutableStateOf<Int?>(null) }  // index into the samples, from the charts
     var renaming by remember { mutableStateOf(false) }
-    val workout = run.activity == "workout"
+    var shownRun by remember { mutableStateOf<SkiRun?>(null) }
+    val workout = settings.isWorkout(run.activity)
+    val ski = settings.isSki(run.activity)
+    val rate: (Int?) -> String = if (settings.usesSpeed(run.activity)) { p -> formatSpeed(p, miles) } else { p -> formatPace(p, miles) }
 
     Scaffold(
         topBar = {
@@ -123,12 +137,12 @@ fun ActivityScreen(
     ) { padding ->
         Column(Modifier.padding(padding).verticalScroll(rememberScrollState())) {
             Text(
-                listOf(DATE.format(Instant.ofEpochMilli(run.startMs)), activityName(run.activity)).filter { it.isNotEmpty() }.joinToString(" · "),
+                listOf(DATE.format(Instant.ofEpochMilli(run.startMs)), settings.nameOf(run.activity)).filter { it.isNotEmpty() }.joinToString(" · "),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
-            Totals(run, workout, miles)
+            Totals(run, workout, ski, miles, rate)
             val d = detail
             if (d == null) {
                 CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally).padding(32.dp))
@@ -136,14 +150,18 @@ fun ActivityScreen(
             }
             val splitM = if (miles) METERS_PER_MILE else 1000.0
             if (!workout) {
-                ActivityMap(d, splitM, cursor?.let { d.samples[it] },
+                ActivityMap(d, splitM.takeIf { !ski }, ski, shownRun, cursor?.let { d.samples[it] },
                     Modifier.padding(horizontal = 16.dp).fillMaxWidth().aspectRatio(MAP_W.toFloat() / MAP_H)
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.shapes.large))
             }
-            Charts(d, workout, miles, cursor) { cursor = it }
-            if (!workout && d.splits.isNotEmpty()) Splits(d, miles)
-            if (d.climbs.isNotEmpty()) Climbs(d, miles) { cursor = d.samples.indexOf(it) }
-            if (d.zoneMs.any { it > 0 }) Zones(d.zoneMs)
+            Charts(d, workout, miles, if (settings.usesSpeed(run.activity)) "Speed" else "Pace", rate, cursor) { cursor = it }
+            if (ski) {
+                if (d.skiRuns.isNotEmpty()) SkiRuns(d.skiRuns, miles, shownRun) { shownRun = it.takeIf { it != shownRun } }
+            } else {
+                if (!workout && d.splits.isNotEmpty()) Splits(d, miles, rate)
+                if (d.climbs.isNotEmpty()) Climbs(d, miles) { cursor = d.samples.indexOf(it) }
+            }
+            if (d.zoneMs.any { it > 0 }) Zones(d.zoneMs, d.zoneStarts)
             if (d.pauses.isNotEmpty()) Pauses(d, miles) { cursor = d.samples.indexOf(it) }
         }
     }
@@ -156,17 +174,29 @@ fun ActivityScreen(
 }
 
 @Composable
-private fun Totals(run: RunSummary, workout: Boolean, miles: Boolean) {
+private fun Totals(run: RunSummary, workout: Boolean, ski: Boolean, miles: Boolean, rate: (Int?) -> String) {
     val cells = if (workout) {
         listOf("Time" to formatDuration(run.elapsedMs / 1000), "Avg HR" to (run.avgHr?.toString() ?: "--"),
             "Max HR" to (run.maxHr?.toString() ?: "--"))
+    } else if (ski) {
+        listOf(
+            "Runs" to "${run.skiRuns}",
+            "Vertical" to "-" + formatElevation(run.descentM.roundToLong(), miles),
+            "Downhill" to formatDistance(run.downhillM, miles),
+            "Top speed" to formatSpeedMps(run.topSpeedMps, miles),
+            "Avg speed" to if (run.downhillMs > 0) formatSpeedMps(run.downhillM * 1000 / run.downhillMs, miles) else "--",
+            "Max altitude" to (run.maxEleM?.let { formatElevation(it.roundToLong(), miles) } ?: "--"),
+            "On runs" to formatDuration(run.downhillMs / 1000),
+            "On lifts" to formatDuration(run.liftMs / 1000),
+            "Elapsed" to formatDuration(run.elapsedMs / 1000),
+        )
     } else {
         listOf(
             "Distance" to formatDistance(run.distM, miles),
             "Moving time" to formatDuration(run.movingMs / 1000),
             "Climb" to "+" + formatElevation(run.gainM.roundToLong(), miles),
             "Elapsed" to formatDuration(run.elapsedMs / 1000),
-            "Avg pace" to formatPace(if (run.distM > 0) (run.movingMs / run.distM).roundToInt() else null, miles),
+            "Average" to rate(if (run.distM > 0) (run.movingMs / run.distM).roundToInt() else null),
             "Avg HR" to (run.avgHr?.toString() ?: "--"),
         )
     }
@@ -184,9 +214,14 @@ private fun Totals(run: RunSummary, workout: Boolean, miles: Boolean) {
     }
 }
 
-/** Elevation, pace and heart rate against distance (time for a workout); a touch on any moves the shared cursor. */
+/**
+ * Elevation, pace (or speed, through [rate]) and heart rate against distance (time for a workout);
+ * a touch on any moves the shared cursor.
+ */
 @Composable
-private fun Charts(d: ActivityDetail, workout: Boolean, miles: Boolean, cursor: Int?, onCursor: (Int) -> Unit) {
+private fun Charts(
+    d: ActivityDetail, workout: Boolean, miles: Boolean, rateTitle: String, rate: (Int?) -> String, cursor: Int?, onCursor: (Int) -> Unit,
+) {
     val t0 = d.samples.first().point.timeMs
     val xs = d.samples.map { if (workout) (it.point.timeMs - t0) / 1000.0 else it.distM }
     val xLabel: (Double) -> String = if (workout) { x -> formatDuration(x.toLong()) } else { x -> formatDistance(x, miles) }
@@ -198,7 +233,7 @@ private fun Charts(d: ActivityDetail, workout: Boolean, miles: Boolean, cursor: 
             invert = false, cursor, onCursor)
     }
     if (!workout && pace.any { it != null }) {
-        Chart("Pace", xs, pace, xLabel, { formatPace(it.roundToInt(), miles) }, MaterialTheme.colorScheme.primary,
+        Chart(rateTitle, xs, pace, xLabel, { rate(it.roundToInt()) }, MaterialTheme.colorScheme.primary,
             invert = true, cursor, onCursor)
     }
     if (hr.any { it != null }) {
@@ -277,7 +312,7 @@ private fun Chart(
 }
 
 @Composable
-private fun Splits(d: ActivityDetail, miles: Boolean) {
+private fun Splits(d: ActivityDetail, miles: Boolean, rate: (Int?) -> String) {
     Heading("Splits")
     val unit = if (miles) "Mile" else "Km"
     val style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum")
@@ -290,13 +325,13 @@ private fun Splits(d: ActivityDetail, miles: Boolean) {
             Text(e, style = style, fontWeight = weight, modifier = Modifier.width(56.dp))
         }
     }
-    Cells(unit, "Pace", "Climb / descent", "HR", FontWeight.Bold)
+    Cells(unit, "Average", "Climb / descent", "HR", FontWeight.Bold)
     val splitM = if (miles) METERS_PER_MILE else 1000.0
     d.splits.forEachIndexed { i, s ->
         val label = if (s.distM < splitM - 1) String.format(java.util.Locale.US, "%.2f", i + s.distM / splitM) else "${i + 1}"
         Cells(
             label,
-            formatPace((s.movingMs / s.distM).roundToInt(), miles),
+            rate((s.movingMs / s.distM).roundToInt()),
             "+${formatElevation(s.gainM.roundToLong(), miles)} / -${formatElevation(s.lossM.roundToLong(), miles)}",
             s.avgHr?.toString() ?: "--",
         )
@@ -316,13 +351,34 @@ private fun Climbs(d: ActivityDetail, miles: Boolean, onShow: (Sample) -> Unit) 
     }
 }
 
+/** Each ski run in the color it has on the map; tapping one picks it out on the map. */
 @Composable
-private fun Zones(zoneMs: LongArray) {
+private fun SkiRuns(runs: List<SkiRun>, miles: Boolean, shown: SkiRun?, onShow: (SkiRun) -> Unit) {
+    Heading("Runs")
+    runs.forEachIndexed { i, r ->
+        ListItem(
+            leadingContent = { Box(Modifier.width(12.dp).height(32.dp).background(Color(RUN_COLORS[i % RUN_COLORS.size]), MaterialTheme.shapes.extraSmall)) },
+            overlineContent = { Text("Run ${i + 1} · ${TIME.format(Instant.ofEpochMilli(r.start.timeMs))}") },
+            headlineContent = { Text("-${formatElevation(r.dropM.roundToLong(), miles)} over ${formatDistance(r.distM, miles)}") },
+            supportingContent = { Text("${formatDuration((r.end.timeMs - r.start.timeMs) / 1000)} · top ${formatSpeedMps(r.topMps, miles)}") },
+            tonalElevation = if (r == shown) 4.dp else 0.dp,
+            modifier = Modifier.clickable { onShow(r) },
+        )
+    }
+}
+
+@Composable
+private fun Zones(zoneMs: LongArray, starts: List<Int>) {
     Heading("Heart rate zones")
     val total = zoneMs.sum().coerceAtLeast(1)
-    for (z in 4 downTo 0) {
+    for (z in starts.indices.reversed()) {
+        val bpm = when (z) {
+            0 -> "under ${starts[1]}"
+            starts.lastIndex -> "${starts[z]}+"
+            else -> "${starts[z]}-${starts[z + 1] - 1}"
+        }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-            Text(ZONE_NAMES[z], style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(120.dp))
+            Text("Z${z + 1} $bpm", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(120.dp))
             Box(Modifier.weight(1f).height(16.dp)) {
                 Box(Modifier.fillMaxWidth(zoneMs[z].toFloat() / total).fillMaxHeight()
                     .background(MaterialTheme.colorScheme.error.copy(alpha = 0.3f + 0.15f * z), MaterialTheme.shapes.extraSmall))
@@ -359,15 +415,20 @@ private class Fitted(val image: ImageBitmap, val zoom: Int, val center: World) {
     }
 }
 
-/** The whole track at the closest zoom that fits it, with markers each [splitM], at pauses, the start and finish, and [cursor]. */
+/**
+ * The whole track at the closest zoom that fits it, with markers each [splitM] (none when null), at pauses,
+ * the start and finish, and [cursor]; for [ski], over the pistes with each run in its color and [shownRun] picked out.
+ */
 @Composable
-private fun ActivityMap(d: ActivityDetail, splitM: Double, cursor: Sample?, modifier: Modifier) {
+private fun ActivityMap(d: ActivityDetail, splitM: Double?, ski: Boolean, shownRun: SkiRun?, cursor: Sample?, modifier: Modifier) {
     val context = LocalContext.current
+    val runs = if (ski) d.skiRuns else emptyList()
     val fitted by produceState<Fitted?>(null, d) {
-        value = withContext(Dispatchers.IO) { fit(TileStore(context), SettingsStore.get(context), d.samples) }
+        value = withContext(Dispatchers.IO) { fit(TileStore(context), SettingsStore.get(context), d.samples, ski, runs) }
     }
     val measurer = rememberTextMeasurer()
     val markers = remember(d, splitM) {
+        if (splitM == null) return@remember emptyList()
         generateSequence(1) { it + 1 }.map { k -> d.samples.firstOrNull { it.distM >= k * splitM } }.takeWhile { it != null }.filterNotNull().toList()
     }
     Box(modifier) {
@@ -384,6 +445,12 @@ private fun ActivityMap(d: ActivityDetail, splitM: Double, cursor: Sample?, modi
                 drawCircle(Color.White, radius + 2.dp.toPx(), f.at(p, scale))
                 drawCircle(fill, radius, f.at(p, scale))
             }
+            shownRun?.let { r ->
+                val path = Path()
+                runPoints(d.samples, r).forEachIndexed { i, p -> f.at(p, scale).let { if (i == 0) path.moveTo(it.x, it.y) else path.lineTo(it.x, it.y) } }
+                drawPath(path, Color.White, style = Stroke(width = 8.dp.toPx()))
+                drawPath(path, Color(RUN_COLORS[runs.indexOf(r) % RUN_COLORS.size]), style = Stroke(width = 4.dp.toPx()))
+            }
             for (p in d.pauses) dot(p.at.point, Color(0xFFFFA000), 5.dp.toPx())
             markers.forEachIndexed { i, s ->
                 val c = f.at(s.point, scale)
@@ -397,7 +464,7 @@ private fun ActivityMap(d: ActivityDetail, splitM: Double, cursor: Sample?, modi
             cursor?.let { dot(it.point, cursorColor, 7.dp.toPx()) }
         }
         Text(
-            SettingsStore.get(context).attribution,
+            SettingsStore.get(context).attribution + if (ski) "\n" + PisteMap.attribution(context) else "",
             style = MaterialTheme.typography.labelSmall,
             color = Color.Black,
             modifier = Modifier.align(Alignment.BottomStart).background(Color.White.copy(alpha = 0.7f)).padding(horizontal = 6.dp, vertical = 2.dp),
@@ -405,7 +472,10 @@ private fun ActivityMap(d: ActivityDetail, splitM: Double, cursor: Sample?, modi
     }
 }
 
-private fun fit(store: TileStore, settings: Settings, samples: List<Sample>): Fitted {
+private fun runPoints(samples: List<Sample>, run: SkiRun) =
+    samples.map { it.point }.filter { it.timeMs in run.start.timeMs..run.end.timeMs }
+
+private fun fit(store: TileStore, settings: Settings, samples: List<Sample>, ski: Boolean, runs: List<SkiRun>): Fitted {
     // The closest zoom where the track's extent, plus a margin, fits the image.
     val zoom = (17 downTo 2).first { z ->
         val w = samples.map { worldPixel(it.point.lat, it.point.lon, z) }
@@ -413,8 +483,13 @@ private fun fit(store: TileStore, settings: Settings, samples: List<Sample>): Fi
     }
     val world = samples.map { worldPixel(it.point.lat, it.point.lon, zoom) }
     val center = World((world.maxOf { it.x } + world.minOf { it.x }) / 2, (world.maxOf { it.y } + world.minOf { it.y }) / 2)
-    val tiles = viewTiles(center, 0.0, MAP_W, MAP_H).mapNotNull { t -> store.tile(settings, zoom, t.x, t.y)?.let { t to it } }.toMap()
-    val rgb = composeView(center, 0.0, MAP_W, MAP_H, tiles, listOf(Line(world, TRACK_RGB, 6)))
+    val tiles = viewTiles(center, 0.0, MAP_W, MAP_H).mapNotNull { t -> store.tile(settings, zoom, t.x, t.y, ski)?.let { t to it } }.toMap()
+    val lines = if (!ski) listOf(Line(world, TRACK_RGB, 6)) else {
+        listOf(Line(world, LIFT_RGB, 2)) + runs.mapIndexed { i, r ->
+            Line(runPoints(samples, r).map { worldPixel(it.lat, it.lon, zoom) }, RUN_COLORS[i % RUN_COLORS.size] and 0xFFFFFF, 5)
+        }
+    }
+    val rgb = composeView(center, 0.0, MAP_W, MAP_H, tiles, lines)
     for (i in rgb.indices) rgb[i] = rgb[i] or (0xFF shl 24)
     return Fitted(Bitmap.createBitmap(rgb, MAP_W, MAP_H, Bitmap.Config.ARGB_8888).asImageBitmap(), zoom, center)
 }

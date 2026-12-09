@@ -22,6 +22,16 @@ data class RunSummary(
     val maxEleM: Double?,
     val avgHr: Int?,
     val maxHr: Int?,
+    /** As if the activity were skiing: runs, their distance and drop, and the top speed on them. */
+    val skiRuns: Int,
+    val downhillM: Double,
+    val descentM: Double,
+    val topSpeedMps: Double,
+    /** Moving time on the ski runs, and time on lifts. */
+    val downhillMs: Long,
+    val liftMs: Long,
+    /** The saved files this is made of: more than one for a ski day recorded in parts (see [skiDays]). */
+    val parts: List<String> = listOf(file),
 )
 
 // Recorded runs' elevation is barometric (see PebbleListenerService).
@@ -30,10 +40,16 @@ internal const val CLIMB_STEP_M = 3.0
 /** Totals for [track], worked out from its points. */
 fun summarize(file: String, track: Track): RunSummary {
     val stats = TrackStats(CLIMB_STEP_M)
+    val ski = SkiTracker()
     track.segments.forEachIndexed { i, segment ->
-        if (i > 0) stats.newSegment()
-        segment.forEach(stats::add)
+        if (i > 0) {
+            stats.newSegment()
+            ski.newSegment()
+        }
+        segment.forEach { stats.add(it); ski.add(it) }
     }
+    ski.finish()
+    val runs = ski.runs
     val points = track.segments.flatten()
     val hrs = points.mapNotNull { it.hr }
     return RunSummary(
@@ -49,6 +65,12 @@ fun summarize(file: String, track: Track): RunSummary {
         maxEleM = points.mapNotNull { it.eleM }.maxOrNull(),
         avgHr = if (hrs.isEmpty()) null else hrs.average().roundToInt(),
         maxHr = hrs.maxOrNull(),
+        skiRuns = runs.size,
+        downhillM = runs.sumOf { it.distM },
+        descentM = runs.sumOf { it.dropM },
+        topSpeedMps = runs.maxOfOrNull { it.topMps } ?: 0.0,
+        downhillMs = runs.sumOf { it.movingMs },
+        liftMs = ski.lifts.sumOf { it.end.timeMs - it.start.timeMs },
     )
 }
 
@@ -59,6 +81,8 @@ fun summarize(file: String, track: Track): RunSummary {
  */
 object RunLibrary {
     private const val INDEX = "index.json"
+    // Raised when RunSummary gains a field, so every saved activity is summarized again.
+    private const val INDEX_VERSION = 2
 
     fun dir(context: Context) = File(context.filesDir, "runs")
 
@@ -125,7 +149,12 @@ object RunLibrary {
     private fun readIndex(dir: File): List<RunSummary> {
         val file = File(dir, INDEX)
         if (!file.exists()) return emptyList()
-        val array = JSONArray(file.readText())
+        val text = file.readText()
+        // Version 1 was a bare array.
+        if (!text.startsWith("{")) return emptyList()
+        val index = JSONObject(text)
+        if (index.getInt("version") != INDEX_VERSION) return emptyList()
+        val array = index.getJSONArray("runs")
         return List(array.length()) { i ->
             val o = array.getJSONObject(i)
             RunSummary(
@@ -141,6 +170,12 @@ object RunLibrary {
                 maxEleM = if (o.has("maxEleM")) o.getDouble("maxEleM") else null,
                 avgHr = if (o.has("avgHr")) o.getInt("avgHr") else null,
                 maxHr = if (o.has("maxHr")) o.getInt("maxHr") else null,
+                skiRuns = o.getInt("skiRuns"),
+                downhillM = o.getDouble("downhillM"),
+                descentM = o.getDouble("descentM"),
+                topSpeedMps = o.getDouble("topSpeedMps"),
+                downhillMs = o.getLong("downhillMs"),
+                liftMs = o.getLong("liftMs"),
             )
         }
     }
@@ -161,11 +196,17 @@ object RunLibrary {
                 r.maxEleM?.let { put("maxEleM", it) }
                 r.avgHr?.let { put("avgHr", it) }
                 r.maxHr?.let { put("maxHr", it) }
+                put("skiRuns", r.skiRuns)
+                put("downhillM", r.downhillM)
+                put("descentM", r.descentM)
+                put("topSpeedMps", r.topSpeedMps)
+                put("downhillMs", r.downhillMs)
+                put("liftMs", r.liftMs)
             })
         }
         // Written aside and renamed, so a crash mid-write can't leave half an index.
         val tmp = File(dir, "$INDEX.tmp")
-        tmp.writeText(array.toString())
+        tmp.writeText(JSONObject().put("version", INDEX_VERSION).put("runs", array).toString())
         check(tmp.renameTo(File(dir, INDEX))) { "couldn't replace the run index" }
     }
 }
