@@ -1,5 +1,16 @@
 # Changelog
 
+## release-0.3.1 (2026-12-08)
+
+- Fixed run statistics being cleared after a second run.
+- Fixed runs started in the same minute as an existing run overwriting each other; later same-minute runs are now saved with `-1`, `-2`, … suffixes.
+- Added route lap support for loop and out-and-back routes, with Once, N laps, or Repeat options on the Start screen.
+- Route lap tracking now preserves position across the start line from lap to lap.
+- Added a lap line on the recording screen and Route lap, Lap to go, and Lap ETA fields on the watch.
+- Added a double buzz and automatic lap split at the start of each new lap.
+- Saved lap start locations as GPX waypoints and listed laps on the activity screen.
+- Resumed runs now replay recorded positions so the lap and trail survive an app restart.
+
 ## release-0.3.0 (2026-12-08)
 
 - Skiing: runs and lifts detected from elevation, ski totals and a per-run list on the phone, ski stats and a day summary on the watch, ski days merged in History, and a piste map from OpenSnowMap or an imported GeoJSON file.

@@ -40,6 +40,10 @@ class MapSession(
     private val context: Context,
     private val scope: CoroutineScope,
     private val onRunFix: (Location, Double?) -> Double?,
+    /** A new lap of the followed route started at this wall-clock time, during a run. */
+    private val onLap: (Long) -> Unit,
+    /** Where the run in progress has been so far, as recorded. */
+    private val recorded: () -> List<LatLon>,
 ) {
 
     private class View(
@@ -68,6 +72,7 @@ class MapSession(
     private var retryAt = 0L  // elapsedRealtime before which a failed image isn't retried
     private val trail = mutableListOf<LatLon>()
     private var trailRun: Long? = null
+    private var lap: Int? = null  // of the followed route, during a run
     private val paceFilter = PaceFilter()
 
     private val listener = LocationListener { loc -> scope.launch(serial) { onFix(loc) } }
@@ -127,13 +132,23 @@ class MapSession(
         updateTrail(fix)
         val msg = mutableMapOf<UInt, PebbleDictionaryItem>(Keys.FIX to PebbleDictionaryItem.UInt8(1))
         (recordedEle ?: loc.altitude.takeIf { loc.hasAltitude() })?.let { msg[Keys.ELEV] = PebbleDictionaryItem.Int32(it.roundToInt()) }
-        val p = course()?.course?.progress(fix)
-        LiveRun.remainingM.value = p?.remainingM
+        val laps = SettingsStore.get(context).routeLaps
+        val p = course()?.course?.progress(fix, laps)
+        LiveRun.route.value = p
+        if (p != null && RunSession.active(context)) {
+            lap?.let { if (p.lap > it) onLap(loc.time) }
+            lap = p.lap
+        }
         if (!RunSession.watchAppOpen) {
             view = null  // so reopening the watchapp draws a fresh map
             return
         }
         msg[Keys.REMAIN] = PebbleDictionaryItem.Int32(p?.remainingM?.roundToInt() ?: -1)
+        p?.let {
+            msg[Keys.ROUTE_LAP] = PebbleDictionaryItem.UInt16(it.lap)
+            msg[Keys.ROUTE_LAPS] = PebbleDictionaryItem.UInt16(laps ?: 0)
+            msg[Keys.LAP_REMAIN] = PebbleDictionaryItem.Int32(it.lapRemainingM.roundToInt())
+        }
         msg[Keys.OFF_COURSE] = PebbleDictionaryItem.UInt8(if (p?.offCourse == true && SettingsStore.get(context).offCourseAlert) 1 else 0)
         view?.let { msg.putAll(marker(it, fix)) }
         PebbleMessenger.send(context, msg)
@@ -148,9 +163,20 @@ class MapSession(
     private fun updateTrail(fix: LatLon) {
         val run = RunSession.startedAt(context)
         if (run != trailRun) {
+            course()?.course?.reset()
+            lap = null
             trail.clear()
-            LiveRun.trail.value = emptyList()
             trailRun = run
+            // A run resumed after a restart picks up its trail and its place on the route, lap included.
+            if (run != null) {
+                val laps = SettingsStore.get(context).routeLaps
+                for (p in recorded()) {
+                    if (trail.isNotEmpty() && haversine(trail.last(), p) < TRAIL_STEP_M) continue
+                    trail += p
+                    lap = course()?.course?.progress(p, laps)?.lap
+                }
+            }
+            LiveRun.trail.value = trail.toList()
         }
         if (run == null) return
         if (trail.isEmpty() || haversine(trail.last(), fix) >= TRAIL_STEP_M) {

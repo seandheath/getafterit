@@ -446,6 +446,7 @@ class MainActivity : ComponentActivity() {
         try {
             CourseStore.load(this, uri)
             courseError = null
+            saveSettings(settings.copy(routeLaps = 1))
         } catch (e: IllegalArgumentException) {
             courseError = e.message
         } catch (e: IOException) {
@@ -495,7 +496,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun AppContent() {
         val stats by LiveRun.stats.collectAsState()
-        val remainingM by LiveRun.remainingM.collectAsState()
+        val route by LiveRun.route.collectAsState()
         val trail by LiveRun.trail.collectAsState()
         var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
 
@@ -584,7 +585,8 @@ class MainActivity : ComponentActivity() {
         if (runActive) {
             RecordingScreen(
                 stats = stats,
-                remainingM = remainingM,
+                route = route,
+                routeLaps = settings.routeLaps,
                 course = course,
                 trail = trail,
                 nowMs = nowMs,
@@ -648,6 +650,8 @@ class MainActivity : ComponentActivity() {
                     picked = settings.current,
                     onPick = { saveSettings(settings.copy(activity = it.id)) },
                     followRoute = settings.followRoute,
+                    routeLaps = settings.routeLaps,
+                    onRouteLaps = { saveSettings(settings.copy(routeLaps = it)) },
                     onNoRoute = { saveSettings(settings.copy(followRoute = false)) },
                     watchConnected = pebbleConnected,
                     course = course,
@@ -658,7 +662,7 @@ class MainActivity : ComponentActivity() {
                         CourseStore.pick(this, it)
                         course = CourseStore.get(this)
                         courseError = null
-                        saveSettings(settings.copy(followRoute = true))
+                        saveSettings(settings.copy(followRoute = true, routeLaps = 1))
                     },
                     onImportRoute = {
                         saveSettings(settings.copy(followRoute = true))
@@ -676,6 +680,7 @@ class MainActivity : ComponentActivity() {
                         CourseStore.pick(this, it)
                         course = CourseStore.get(this)
                         courseError = null
+                        saveSettings(settings.copy(routeLaps = 1))
                     },
                     onRename = { from, to ->
                         CourseStore.rename(this, from, to)

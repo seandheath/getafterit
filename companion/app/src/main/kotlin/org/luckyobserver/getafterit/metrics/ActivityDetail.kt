@@ -37,6 +37,8 @@ class ActivityDetail(
     /** As if the activity were skiing; only shown for ski activities. */
     val skiRuns: List<SkiRun>,
     val skiLifts: List<SkiLift>,
+    /** Laps of the route followed, from the track's lap times; empty without them. */
+    val laps: List<Split>,
 )
 
 private const val PACE_WINDOW_MS = 60_000L
@@ -57,6 +59,10 @@ fun analyze(track: Track, splitM: Double, zoneStarts: List<Int>): ActivityDetail
     val splitHr = mutableListOf<Int>()
     val zoneMs = LongArray(zoneStarts.size)
     val ski = SkiTracker()
+    val laps = mutableListOf<Split>()
+    var lapStart = Mark(stats)
+    val lapHr = mutableListOf<Int>()
+    val lapTimes = ArrayDeque(track.laps)
 
     track.segments.forEachIndexed { i, segment ->
         if (i > 0) {
@@ -66,12 +72,19 @@ fun analyze(track: Track, splitM: Double, zoneStarts: List<Int>): ActivityDetail
         }
         var prev: TrackPoint? = null
         for (p in segment) {
+            while (lapTimes.isNotEmpty() && p.timeMs >= lapTimes.first()) {
+                lapTimes.removeFirst()
+                laps += split(stats, lapStart, lapHr)
+                lapStart = Mark(stats)
+                lapHr.clear()
+            }
             stats.add(p)
             ski.add(p)
             val sample = Sample(p, stats.distM, stats.movingMs, null)
             samples += sample.copy(paceSKm = recentPace(samples, sample))
             p.hr?.let { hr ->
                 splitHr += hr
+                lapHr += hr
                 val dt = prev?.let { p.timeMs - it.timeMs } ?: 0L
                 // Below zone 1 counts as zone 1, as on the watch.
                 if (dt <= ZONE_GAP_MS) zoneMs[(zoneStarts.count { hr >= it } - 1).coerceAtLeast(0)] += dt
@@ -85,8 +98,9 @@ fun analyze(track: Track, splitM: Double, zoneStarts: List<Int>): ActivityDetail
         }
     }
     if (stats.distM - splitStart.distM >= 1) splits += split(stats, splitStart, splitHr)
+    if (track.laps.isNotEmpty()) laps += split(stats, lapStart, lapHr)
     ski.finish()
-    return ActivityDetail(samples, splits, climbs(samples), zoneMs, zoneStarts, pauses, ski.runs, ski.lifts)
+    return ActivityDetail(samples, splits, climbs(samples), zoneMs, zoneStarts, pauses, ski.runs, ski.lifts, laps)
 }
 
 /** The totals where a split starts. */

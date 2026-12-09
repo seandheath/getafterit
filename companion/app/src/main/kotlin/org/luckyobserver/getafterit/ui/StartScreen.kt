@@ -28,6 +28,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -42,6 +43,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import org.luckyobserver.getafterit.R
 import org.luckyobserver.getafterit.course.CourseStore
 import org.luckyobserver.getafterit.settings.Activity
@@ -58,6 +61,9 @@ fun StartScreen(
     picked: Activity,
     onPick: (Activity) -> Unit,
     followRoute: Boolean,
+    /** Laps of the route, null to repeat it until stopping. */
+    routeLaps: Int?,
+    onRouteLaps: (Int?) -> Unit,
     onNoRoute: () -> Unit,
     watchConnected: Boolean,
     course: CourseStore.Saved?,
@@ -72,6 +78,7 @@ fun StartScreen(
 ) {
     val gps = picked.kind != Kind.WORKOUT
     var picking by remember { mutableStateOf<List<CourseStore.Saved>?>(null) }
+    var choosingLaps by remember { mutableStateOf(false) }
 
     Column(modifier.fillMaxSize()) {
         Column(
@@ -124,12 +131,22 @@ fun StartScreen(
                 ListItem(
                     overlineContent = { Text("Route") },
                     headlineContent = { Text(route?.name ?: "No route") },
-                    supportingContent = { Text(route?.let { formatDistance(it.course.totalM, miles) } ?: "Records your trail") },
+                    supportingContent = { Text(route?.let { lapsText(it.course.totalM, routeLaps, miles) } ?: "Records your trail") },
                     leadingContent = { Icon(painterResource(R.drawable.ic_route), null) },
                     trailingContent = { Icon(painterResource(R.drawable.ic_chevron_right), null) },
                     colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                     modifier = Modifier.clip(MaterialTheme.shapes.large).clickable { picking = savedRoutes() },
                 )
+                if (route != null && route.course.closed) {
+                    ListItem(
+                        overlineContent = { Text("Laps") },
+                        headlineContent = { Text(when (routeLaps) { null -> "Repeat until you stop"; 1 -> "Once"; else -> "$routeLaps laps" }) },
+                        leadingContent = { Icon(painterResource(R.drawable.ic_repeat), null) },
+                        trailingContent = { Icon(painterResource(R.drawable.ic_chevron_right), null) },
+                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        modifier = Modifier.clip(MaterialTheme.shapes.large).clickable { choosingLaps = true },
+                    )
+                }
                 courseError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
 
@@ -137,8 +154,16 @@ fun StartScreen(
                 Text("A workout records your heart rate over time and the place you start.",
                     style = MaterialTheme.typography.bodyLarge)
             } else {
-                PhoneMap(course?.takeIf { followRoute }, trail = emptyList(),
-                    Modifier.fillMaxWidth().height(240.dp).clip(MaterialTheme.shapes.large))
+                Box {
+                    PhoneMap(course?.takeIf { followRoute }, trail = emptyList(),
+                        Modifier.fillMaxWidth().height(240.dp).clip(MaterialTheme.shapes.large))
+                    if (followRoute && course?.course?.closed == true && routeLaps != 1) {
+                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.padding(12.dp)) {
+                            Text(routeLaps?.let { "× $it" } ?: "Repeat", style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                        }
+                    }
+                }
             }
         }
 
@@ -154,6 +179,13 @@ fun StartScreen(
             }
             Text("Or pick the activity on the watch and hold Select.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+
+    if (choosingLaps) {
+        LapsSheet(routeLaps, onDismiss = { choosingLaps = false }) {
+            onRouteLaps(it)
+            choosingLaps = false
         }
     }
 
@@ -200,4 +232,41 @@ fun StartScreen(
 @Composable
 private fun ColorDot(color: Int) {
     Box(Modifier.size(12.dp).clip(CircleShape).background(Color(color)))
+}
+
+private fun lapsText(lapM: Double, laps: Int?, miles: Boolean) = when (laps) {
+    null -> formatDistance(lapM, miles) + " · repeat"
+    1 -> formatDistance(lapM, miles)
+    else -> "${formatDistance(lapM, miles)} × $laps = ${formatDistance(lapM * laps, miles)}"
+}
+
+/** Once, a number of laps, or repeat until stopping. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LapsSheet(laps: Int?, onDismiss: () -> Unit, onPick: (Int?) -> Unit) {
+    var count by remember { mutableStateOf(laps?.takeIf { it > 1 }?.toString() ?: "") }
+    val number = count.toIntOrNull()?.takeIf { it >= 2 }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Text("Laps", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 16.dp))
+        ListItem(headlineContent = { Text("Once") }, modifier = Modifier.clickable { onPick(1) })
+        ListItem(
+            headlineContent = {
+                OutlinedTextField(
+                    value = count,
+                    onValueChange = { count = it.filter(Char::isDigit) },
+                    label = { Text("Number of laps") },
+                    isError = count.isNotEmpty() && number == null,
+                    supportingText = { Text("2 or more") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                )
+            },
+            trailingContent = { Button(onClick = { onPick(number) }, enabled = number != null) { Text("Set") } },
+        )
+        ListItem(
+            headlineContent = { Text("Repeat until you stop") },
+            supportingContent = { Text("Counts laps as you go") },
+            modifier = Modifier.clickable { onPick(null) }.padding(bottom = 24.dp),
+        )
+    }
 }

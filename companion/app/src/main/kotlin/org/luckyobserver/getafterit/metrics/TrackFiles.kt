@@ -22,6 +22,8 @@ data class Track(
     val name: String,
     val activity: String,
     val segments: List<List<TrackPoint>>,
+    /** When each lap of a followed route after the first started; saved in GPX as "Lap N" waypoints. */
+    val laps: List<Long> = emptyList(),
 ) {
     val startMs get() = segments.first().first().timeMs
 }
@@ -105,9 +107,16 @@ private class GpxHandler(private val onTrack: (Track) -> Unit) : TextHandler() {
     private var ele: Double? = null
     private var hr: Int? = null
     private var speed: Double? = null
+    private val laps = mutableListOf<Long>()
+    private var wptTime: Long? = null
+    private var wptName = ""
 
     override fun start(name: String, attrs: Attributes) {
         when (name) {
+            "wpt" -> {
+                wptTime = null
+                wptName = ""
+            }
             "trk" -> {
                 this.name = ""
                 activity = ""
@@ -128,6 +137,9 @@ private class GpxHandler(private val onTrack: (Track) -> Unit) : TextHandler() {
     override fun end(name: String, text: String) {
         when {
             name == "name" && parent == "trk" -> this.name = text
+            name == "name" && parent == "wpt" -> wptName = text
+            name == "time" && parent == "wpt" -> wptTime = parseTime(text)
+            name == "wpt" -> if (wptName.startsWith("Lap ")) laps += wptTime ?: throw IllegalArgumentException("GPX lap without a time")
             name == "type" && parent == "trk" -> activity = text
             name == "time" && parent == "trkpt" -> time = parseTime(text)
             name == "ele" && parent == "trkpt" -> ele = text.toDoubleOrNull()
@@ -138,7 +150,7 @@ private class GpxHandler(private val onTrack: (Track) -> Unit) : TextHandler() {
                 points += RawPoint(t, lat, lon, speed, ele, hr)
             }
             name == "trkseg" -> if (points.isNotEmpty()) segments += withMovement(points.toList())
-            name == "trk" -> if (segments.isNotEmpty()) onTrack(Track(this.name, activity, segments.toList()))
+            name == "trk" -> if (segments.isNotEmpty()) onTrack(Track(this.name, activity, segments.toList(), laps.sorted()))
         }
     }
 }

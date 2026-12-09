@@ -76,7 +76,7 @@
           pebble-env
           pkgs.nodejs_22
           pkgs.jdk21
-          pkgs.betterleaks  # secret scan: .githooks/pre-commit and scripts/export-github.sh
+          pkgs.betterleaks  # secret scan: .githooks/pre-commit
           pkgs.librsvg  # rsvg-convert renders resources/images/*.svg to the PNGs the watchapp uses
           androidSdk
         ];

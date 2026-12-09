@@ -46,6 +46,11 @@
 #define CO_FIX 126
 #define CO_ELEV 127
 #define CO_REMAIN 128      // meters to the end of the course, -1 without one
+// Laps of the course, sent with CO_REMAIN: the one the runner is on (from 1), how many (0 to repeat
+// until stopping) and meters to the end of this one.
+#define CO_ROUTE_LAP 114
+#define CO_ROUTE_LAPS 115
+#define CO_LAP_REMAIN 116
 #define CO_OFF_COURSE 129
 #define CO_IMG_OFFSET 130
 #define CO_IMG_DATA 131
@@ -98,6 +103,9 @@ typedef enum {
   STAT_TOP_SPEED,
   STAT_DOWN_DIST,
   STAT_SKI_STATE,
+  STAT_ROUTE_LAP,
+  STAT_LAP_REMAIN,
+  STAT_LAP_ETA,
   STAT_COUNT,
 } Stat;
 
@@ -204,7 +212,10 @@ static struct {
   int32_t ski_top_cms;
   uint8_t ski_state;  // 0 neither, 1 on a run, 2 on a lift
   bool has_course;
-  int32_t remain_m;
+  int32_t remain_m;  // -1 when repeating laps without end
+  int32_t route_lap;
+  int32_t route_laps;
+  int32_t lap_remain_m;
   bool off_course;
   time_t last_fix;
   int hr;
@@ -351,6 +362,21 @@ static int cadence_spm(void) {
   return spm > 0 ? spm : 0;  // the step count resets at midnight
 }
 
+// Following a route for more than one lap.
+static bool lapped(void) {
+  return s.has_course && s.route_laps != 1;
+}
+
+// Clock time [meters] from now at the run's average pace; "--" for negative meters (none).
+static void format_eta(char *value, size_t n, int32_t meters) {
+  if (meters < 0 || s.dist_m <= 0) {
+    snprintf(value, n, "--");
+    return;
+  }
+  time_t eta = time(NULL) + (time_t)((int64_t)meters * s.elapsed_s / s.dist_m);
+  strftime(value, n, clock_is_24h_style() ? "%H:%M" : "%l:%M", localtime(&eta));
+}
+
 static void format_stat(Stat stat, const char **label, char *value, size_t n) {
   bool speed = act()->flags & FLAG_SPEED;
   switch (stat) {
@@ -421,22 +447,16 @@ static void format_stat(Stat stat, const char **label, char *value, size_t n) {
       return;
     case STAT_REMAIN:
       *label = s_settings.miles ? "TO GO MI" : "TO GO KM";
-      if (s.has_course) {
+      if (s.has_course && s.remain_m >= 0) {
         format_distance(value, n, s.remain_m);
       } else {
         snprintf(value, n, "--");
       }
       return;
-    case STAT_ETA: {
+    case STAT_ETA:
       *label = "ETA";
-      if (!s.has_course || s.dist_m <= 0) {
-        snprintf(value, n, "--");
-        return;
-      }
-      time_t eta = time(NULL) + (time_t)((int64_t)s.remain_m * s.elapsed_s / s.dist_m);
-      strftime(value, n, clock_is_24h_style() ? "%H:%M" : "%l:%M", localtime(&eta));
+      format_eta(value, n, s.has_course ? s.remain_m : -1);
       return;
-    }
     case STAT_LAP_TIME:
       *label = "LAP";
       format_duration(value, n, s.elapsed_s - s.lap_start_s);
@@ -482,6 +502,28 @@ static void format_stat(Stat stat, const char **label, char *value, size_t n) {
     case STAT_SKI_STATE:
       *label = "NOW";
       snprintf(value, n, "%s", s.ski_state == 1 ? "RUN" : s.ski_state == 2 ? "LIFT" : "--");
+      return;
+    case STAT_ROUTE_LAP:
+      *label = "LAP #";
+      if (!lapped()) {
+        snprintf(value, n, "--");
+      } else if (s.route_laps == 0) {
+        snprintf(value, n, "%ld", (long)s.route_lap);
+      } else {
+        snprintf(value, n, "%ld/%ld", (long)s.route_lap, (long)s.route_laps);
+      }
+      return;
+    case STAT_LAP_REMAIN:
+      *label = s_settings.miles ? "LAP TO GO MI" : "LAP TO GO KM";
+      if (lapped()) {
+        format_distance(value, n, s.lap_remain_m);
+      } else {
+        snprintf(value, n, "--");
+      }
+      return;
+    case STAT_LAP_ETA:
+      *label = "LAP ETA";
+      format_eta(value, n, lapped() ? s.lap_remain_m : -1);
       return;
     case STAT_COUNT:
       return;
@@ -1075,8 +1117,8 @@ static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
       s.hr_sum += s.hr;
       s.hr_count++;
     }
-    // A mile or km means nothing on a ski day, half of it on lifts.
-    if (act()->kind != KIND_SKI && s.dist_m - s.lap_start_m >= unit_m()) {
+    // A mile or km means nothing on a ski day, half of it on lifts, or on a route followed for laps.
+    if (act()->kind != KIND_SKI && !lapped() && s.dist_m - s.lap_start_m >= unit_m()) {
       s.lap_start_s = s.elapsed_s;
       s.lap_start_m += unit_m();
       vibes_short_pulse();
@@ -1491,8 +1533,21 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     s.error[0] = '\0';
   }
   if ((t = dict_find(iter, CO_REMAIN))) {
-    s.has_course = t->value->int32 >= 0;
+    Tuple *lap = dict_find(iter, CO_ROUTE_LAP);
+    s.has_course = lap != NULL;
     s.remain_m = t->value->int32;
+    if (lap) {
+      int32_t next = lap->value->uint16;
+      s.route_laps = dict_find(iter, CO_ROUTE_LAPS)->value->uint16;
+      s.lap_remain_m = dict_find(iter, CO_LAP_REMAIN)->value->int32;
+      // A new lap of the route is the watch's lap too.
+      if (s.running && lapped() && s.route_lap > 0 && next > s.route_lap) {
+        s.lap_start_s = s.elapsed_s;
+        s.lap_start_m = s.dist_m;
+        vibes_double_pulse();
+      }
+      s.route_lap = next;
+    }
     bool off = dict_find(iter, CO_OFF_COURSE)->value->uint8;
     if (off && !s.off_course && s.running) vibes_long_pulse();
     s.off_course = off;

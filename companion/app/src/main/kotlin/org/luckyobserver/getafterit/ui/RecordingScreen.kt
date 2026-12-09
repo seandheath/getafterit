@@ -47,6 +47,7 @@ import org.luckyobserver.getafterit.R
 import org.luckyobserver.getafterit.course.CourseStore
 import org.luckyobserver.getafterit.course.LatLon
 import org.luckyobserver.getafterit.pebble.LiveRun
+import org.luckyobserver.getafterit.course.Progress
 import org.luckyobserver.getafterit.settings.Activity
 import org.luckyobserver.getafterit.metrics.SkiState
 import org.luckyobserver.getafterit.settings.Kind
@@ -58,7 +59,9 @@ private const val STOP_HOLD_MS = 2000
 @Composable
 fun RecordingScreen(
     stats: LiveRun.Stats?,
-    remainingM: Double?,
+    route: Progress?,
+    /** Laps of the route, null when repeating it. */
+    routeLaps: Int?,
     course: CourseStore.Saved?,
     trail: List<LatLon>,
     nowMs: Long,
@@ -130,9 +133,14 @@ fun RecordingScreen(
                     )
                     StatRow(
                         "Climb" to (stats?.let { "+" + formatElevation(it.gainM, miles) } ?: "--"),
-                        if (remainingM != null) "To go" to formatDistance(remainingM, miles)
+                        if (route?.remainingM != null) "To go" to formatDistance(route.remainingM, miles)
                         else "Heart rate" to (stats?.hr?.toString() ?: "--"),
                     )
+                }
+                if (route != null && routeLaps != 1) {
+                    val of = routeLaps?.let { " of $it" } ?: ""
+                    Text("Lap ${route.lap}$of · ${formatDistance(route.lapRemainingM, miles)} to go",
+                        style = MaterialTheme.typography.titleMedium)
                 }
                 Text(
                     stats?.let { "Updated ${(nowMs - it.atMs).coerceAtLeast(0) / 1000} s ago" } ?: "Starting…",

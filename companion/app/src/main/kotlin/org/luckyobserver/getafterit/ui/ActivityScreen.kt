@@ -69,6 +69,7 @@ import org.luckyobserver.getafterit.map.worldPixel
 import org.luckyobserver.getafterit.metrics.ActivityDetail
 import org.luckyobserver.getafterit.metrics.RunSummary
 import org.luckyobserver.getafterit.metrics.Sample
+import org.luckyobserver.getafterit.metrics.Split
 import org.luckyobserver.getafterit.metrics.SkiRun
 import org.luckyobserver.getafterit.metrics.TrackPoint
 import org.luckyobserver.getafterit.settings.ACTIVITY_PALETTE
@@ -158,6 +159,7 @@ fun ActivityScreen(
             if (ski) {
                 if (d.skiRuns.isNotEmpty()) SkiRuns(d.skiRuns, miles, shownRun) { shownRun = it.takeIf { it != shownRun } }
             } else {
+                if (d.laps.isNotEmpty()) Laps(d.laps, miles, rate)
                 if (!workout && d.splits.isNotEmpty()) Splits(d, miles, rate)
                 if (d.climbs.isNotEmpty()) Climbs(d, miles) { cursor = d.samples.indexOf(it) }
             }
@@ -308,6 +310,31 @@ private fun Chart(
             Text("0", style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
             Text(xLabel(xs.last()), style = MaterialTheme.typography.labelSmall)
         }
+    }
+}
+
+/** Laps of the route followed: time, distance and average pace or speed. */
+@Composable
+private fun Laps(laps: List<Split>, miles: Boolean, rate: (Int?) -> String) {
+    Heading("Laps")
+    val style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum")
+    @Composable
+    fun Cells(a: String, b: String, c: String, e: String, weight: FontWeight = FontWeight.Normal) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+            Text(a, style = style, fontWeight = weight, modifier = Modifier.width(56.dp))
+            Text(b, style = style, fontWeight = weight, modifier = Modifier.weight(1f))
+            Text(c, style = style, fontWeight = weight, modifier = Modifier.weight(1f))
+            Text(e, style = style, fontWeight = weight, modifier = Modifier.weight(1f))
+        }
+    }
+    Cells("Lap", "Time", "Distance", "Average", FontWeight.Bold)
+    laps.forEachIndexed { i, lap ->
+        Cells(
+            "${i + 1}",
+            formatDuration(lap.movingMs / 1000),
+            formatDistance(lap.distM, miles),
+            if (lap.distM > 0) rate((lap.movingMs / lap.distM).roundToInt()) else "--",
+        )
     }
 }
 

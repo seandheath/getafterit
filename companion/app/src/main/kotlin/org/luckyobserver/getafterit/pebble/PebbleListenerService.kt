@@ -27,6 +27,7 @@ import io.rebble.pebblekit2.common.model.ReceiveResult
 import io.rebble.pebblekit2.common.model.WatchIdentifier
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -70,7 +71,7 @@ import kotlin.math.roundToLong
 class PebbleListenerService : BasePebbleListenerService() {
 
     // GPS and the watch's map.
-    private val mapSession by lazy { MapSession(this, coroutineScope, ::onFix) }
+    private val mapSession by lazy { MapSession(this, coroutineScope, ::onFix, recorder::lap, recorder::positions) }
 
     private val sensors by lazy { getSystemService(SensorManager::class.java) }
     private val barometer by lazy { sensors.getDefaultSensor(Sensor.TYPE_PRESSURE) }
@@ -109,6 +110,9 @@ class PebbleListenerService : BasePebbleListenerService() {
         // stopForeground is a no-op if we were never promoted — safe.
         stopForeground(STOP_FOREGROUND_REMOVE)
         PebbleMessenger.close()
+        // PebbleKit's scope outlives the service; left running, this instance's stats loop
+        // would keep pushing its empty totals during the next run.
+        coroutineScope.cancel()
         super.onDestroy()
     }
 
@@ -440,7 +444,8 @@ class PebbleListenerService : BasePebbleListenerService() {
 
     /** Save the run and leave the foreground. The watch's stopping screen waits for RUN_STOPPED. */
     private suspend fun handleStop(): ReceiveResult {
-        if (RunSession.active(this)) {
+        val stopping = RunSession.active(this)
+        if (stopping) {
             // Paused first so no fix lands while the file is saved; saving a long run takes a moment.
             RunSession.setPaused(this, true)
             val saved = withContext(Dispatchers.IO) {
@@ -452,11 +457,14 @@ class PebbleListenerService : BasePebbleListenerService() {
             stopWorkout()
             LiveRun.stats.value = null
             sensors.unregisterListener(baroListener)
-            dropForeground()
             updateMap()
             updateStrap()
         }
-        coroutineScope.launch { PebbleMessenger.sendRunStopped(this@PebbleListenerService) }
+        coroutineScope.launch {
+            PebbleMessenger.sendRunStopped(this@PebbleListenerService)
+            // Only after the send, since stopping the service cancels its scope, and not if a new run began meanwhile.
+            if (stopping && !RunSession.active(this@PebbleListenerService)) dropForeground()
+        }
         return ReceiveResult.Ack
     }
 

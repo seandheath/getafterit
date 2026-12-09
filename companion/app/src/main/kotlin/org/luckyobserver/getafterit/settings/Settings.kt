@@ -14,6 +14,7 @@ val STAT_NAMES = listOf(
     "Heart rate", "Average HR", "Max HR", "HR zone", "Elevation", "Elevation gain",
     "Elevation loss", "Distance to go", "ETA", "Lap time", "Lap pace", "Cadence",
     "Clock", "Battery", "Ski runs", "Vertical", "Top speed", "Downhill distance", "Lift or run",
+    "Route lap", "Lap to go", "Lap ETA",
 )
 
 val OVERLAY_NAMES = listOf("Map only", "Bottom bar (2 fields)", "Corners and top centre (5 fields)")
@@ -124,6 +125,8 @@ data class Settings(
     val activity: String? = null,
     /** GPS activities follow the loaded route. */
     val followRoute: Boolean = false,
+    /** Laps of the followed route, or null to repeat it until stopping. */
+    val routeLaps: Int? = 1,
 ) {
     val current: Activity get() = activity?.let { id -> activities.first { it.id == id } } ?: watchActivities.first()
 
@@ -206,6 +209,7 @@ data class Settings(
 
 object SettingsStore {
     private const val PREFS = "getafterit"
+    private const val REPEAT_LAPS = 0
 
     fun get(context: Context): Settings {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -244,6 +248,7 @@ object SettingsStore {
             } ?: d.activities,
             activity = p.getString("activity", null),
             followRoute = p.getBoolean("follow_route", d.followRoute),
+            routeLaps = p.getInt("route_laps", 1).takeIf { it != REPEAT_LAPS },
         )
     }
 
@@ -278,6 +283,7 @@ object SettingsStore {
             .putString("activities", activities.toString())
             .putString("activity", s.activity)
             .putBoolean("follow_route", s.followRoute)
+            .putInt("route_laps", s.routeLaps ?: REPEAT_LAPS)
             .apply()
     }
 }

@@ -29,6 +29,9 @@ object Keys {
     const val RUN_STOPPED:  UInt = 111u
     const val SKI_DOWN:     UInt = 112u  // uint32, downhill distance in meters
     const val SKI_STATE:    UInt = 113u  // uint8, SkiState ordinal
+    const val ROUTE_LAP:    UInt = 114u  // uint16, lap of the followed route, from 1
+    const val ROUTE_LAPS:   UInt = 115u  // uint16, laps to follow it for, 0 to repeat until stopping
+    const val LAP_REMAIN:   UInt = 116u  // int32, meters to the end of the lap
     const val PACE_CURRENT: UInt = 120u  // uint16, sec/km capped 3600
     const val TIME:         UInt = 122u  // uint32, moving time in seconds
     const val DISTANCE:     UInt = 123u  // uint32, meters

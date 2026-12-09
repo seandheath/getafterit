@@ -15,6 +15,7 @@ import java.util.Locale
  */
 class RunRecorder(context: Context, private val climbStepM: Double) {
     private val current = File(context.filesDir, CURRENT)
+    private val laps = File(context.filesDir, LAPS)
     private var stats = TrackStats(climbStepM)
     private var ski = SkiTracker()
     private var lastEle: Double? = null
@@ -39,6 +40,7 @@ class RunRecorder(context: Context, private val climbStepM: Double) {
 
     @Synchronized fun start() {
         current.delete()
+        laps.delete()
         reset()
     }
 
@@ -59,6 +61,11 @@ class RunRecorder(context: Context, private val climbStepM: Double) {
             lastPos = LatLon(p.lat, p.lon)
         }
     }
+
+    /** Where each point of the run so far was recorded. */
+    @Synchronized fun positions(): List<LatLon> =
+        if (!current.exists()) emptyList()
+        else current.readLines().filter { it.isNotEmpty() }.map { parse(it).let { p -> LatLon(p.lat, p.lon) } }
 
     /** Where the last point was recorded, or null before the first. */
     @Synchronized fun lastPosition(): LatLon? = lastPos
@@ -90,17 +97,26 @@ class RunRecorder(context: Context, private val climbStepM: Double) {
         return ele
     }
 
+    /** A new lap of the followed route started at [timeMs]. */
+    @Synchronized fun lap(timeMs: Long) {
+        laps.appendText("$timeMs\n")
+    }
+
     /** Saves the run as GPX of [activity] (a GPX `<type>` such as "running") and returns it; null when no point was recorded. */
     @Synchronized fun finish(dir: File, activity: String): File? {
         if (!current.exists()) return null
         val segments = current.readText().split("\n\n")
             .map { seg -> seg.lines().filter { it.isNotEmpty() }.map(::parse) }
             .filter { it.isNotEmpty() }
+        val lapTimes = if (laps.exists()) laps.readLines().filter { it.isNotEmpty() }.map(String::toLong) else emptyList()
         current.delete()
+        laps.delete()
         if (segments.isEmpty()) return null
         val name = NAME_FORMAT.format(Instant.ofEpochMilli(segments.first().first().timeMs))
         dir.mkdirs()
-        return File(dir, "$name.gpx").apply { writeText(toGpx(Track(name, activity, segments))) }
+        // A second run started in the same minute gets "-1", then "-2", rather than replacing the first.
+        val file = generateSequence(0) { it + 1 }.map { File(dir, if (it == 0) "$name.gpx" else "$name-$it.gpx") }.first { !it.exists() }
+        return file.apply { writeText(toGpx(Track(name, activity, segments, lapTimes))) }
     }
 
     private fun countHr(hr: Int?) {
@@ -121,6 +137,7 @@ class RunRecorder(context: Context, private val climbStepM: Double) {
 
     companion object {
         private const val CURRENT = "run.csv"
+        private const val LAPS = "run-laps.txt"
         val NAME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HHmm").withZone(ZoneId.systemDefault())
 
         private fun format(p: TrackPoint) =
@@ -143,6 +160,12 @@ class RunRecorder(context: Context, private val climbStepM: Double) {
             append("""<?xml version="1.0" encoding="UTF-8"?>""").append('\n')
             append("""<gpx version="1.1" creator="Get After It" xmlns="http://www.topografix.com/GPX/1/1" """)
             append("""xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v2">""").append('\n')
+            // Each lap where it started: the first point recorded from then on.
+            val points = track.segments.flatten()
+            track.laps.forEachIndexed { i, t ->
+                val p = points.firstOrNull { it.timeMs >= t } ?: points.last()
+                append("""<wpt lat="${p.lat}" lon="${p.lon}"><time>${Instant.ofEpochMilli(t)}</time><name>Lap ${i + 2}</name></wpt>""").append('\n')
+            }
             append("<trk><name>${escape(track.name)}</name><type>${escape(track.activity)}</type>\n")
             for (points in track.segments) {
                 append("<trkseg>\n")

@@ -29,7 +29,7 @@ history on the phone. No account and no cloud: everything stays on your phone.
 - **Maps** from OpenStreetMap tiles (downloaded as you go and cached) or an offline
   [OpenAndroMaps](https://www.openandromaps.org/) file, optionally with the Elevate style.
 - **Routes**: load a GPX route; the watch shows distance to go and can warn when
-  you're off route.
+  you're off route. A route that ends where it starts can be followed for laps.
 - **History**: every activity is saved as GPX and can be shared. Import your past
   activities from OpenTracks (KMZ/KML/GPX) or any GPX file.
 
@@ -153,6 +153,12 @@ Get After It from another app also adds it, and History can save a recorded acti
 Each route's menu renames or deletes it. To follow one, pick a GPS activity on the **Start** tab,
 tap the Route card and choose the route; **No route** records just your trail. See
 [Making a route with OsmAnd](#making-a-route-with-osmand) to plan one.
+
+A loop or an out-and-back (a route that ends within 100 m of its start) gets a **Laps** card: **Once**,
+a number of laps, or **Repeat until you stop**. Distance to go and ETA then cover every lap (with
+Repeat they show `--`). The watch buzzes twice at each new lap, and its lap time and pace restart
+there instead of every mile or km. Add the **Route lap**, **Lap to go** and **Lap ETA** fields to an
+activity's watch screens to see them. The finished activity lists its laps.
 
 <table><tr><td align="center" valign="top"><img src="docs/screenshots/phone-start.png" width="200" alt="Start tab, ready to run a route"><br><sub>Start tab, ready to run a route</sub></td></tr></table>
 

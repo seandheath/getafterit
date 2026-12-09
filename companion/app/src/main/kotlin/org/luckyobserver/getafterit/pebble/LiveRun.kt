@@ -2,6 +2,7 @@ package org.luckyobserver.getafterit.pebble
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.luckyobserver.getafterit.course.LatLon
+import org.luckyobserver.getafterit.course.Progress
 import org.luckyobserver.getafterit.metrics.SkiState
 
 /** The current run's numbers for the phone screen. */
@@ -29,8 +30,8 @@ object LiveRun {
     /** Null until the first update of a run, and after it stops. */
     val stats = MutableStateFlow<Stats?>(null)
 
-    /** Meters to the end of the course; null without a course or a fix. */
-    val remainingM = MutableStateFlow<Double?>(null)
+    /** Where the runner is on the followed route; null without one or a fix. */
+    val route = MutableStateFlow<Progress?>(null)
 
     /** Filtered GPS speed (null when stopped) and when it was computed, on the elapsedRealtime clock. */
     data class Speed(val speedMps: Double?, val atMs: Long)

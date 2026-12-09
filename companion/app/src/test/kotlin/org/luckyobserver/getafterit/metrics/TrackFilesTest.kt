@@ -90,6 +90,13 @@ class TrackFilesTest {
         assertEquals(2, back.segments.size)
     }
 
+    @Test fun lapTimesReadBackFromOurGpx() {
+        val points = (0..100).map { TrackPoint(1_700_000_000_000L + it * 1000L, 44.0 + it * 3 / 111_195.0, -70.0, 3.0, 100.0, null) }
+        val laps = listOf(1_700_000_030_000L, 1_700_000_070_000L)
+        val back = read("run.gpx", RunRecorder.toGpx(Track("x", "running", listOf(points), laps)).toByteArray()).single()
+        assertEquals(laps, back.laps)
+    }
+
     @Test fun gpxWithoutSpeedGetsItFromPositions() {
         val gpx = """
             <gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>x</name><trkseg>

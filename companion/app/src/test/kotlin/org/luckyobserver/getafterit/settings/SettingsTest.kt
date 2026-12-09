@@ -11,6 +11,13 @@ import java.time.LocalDate
 
 class SettingsTest {
 
+    @Test fun statNamesMatchTheWatchStats() {
+        // Slots are sent by index, so the names must line up with the watch's Stat enum.
+        val c = java.io.File("../../src/c/main.c").readText()
+        val stats = Regex("""typedef enum \{\s*(STAT_NONE,.*?)STAT_COUNT,""", RegexOption.DOT_MATCHES_ALL).find(c)!!.groupValues[1]
+        assertEquals(STAT_NAMES.size, stats.split(',').count { it.trim().startsWith("STAT_") })
+    }
+
     @Test fun defaultsAreValid() {
         assertNull(Settings().problem())
     }

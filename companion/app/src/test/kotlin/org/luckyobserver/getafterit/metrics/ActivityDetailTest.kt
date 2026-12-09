@@ -24,6 +24,20 @@ class ActivityDetailTest {
         for (split in d.splits.take(2)) assertEquals(333_000.0, split.movingMs.toDouble(), 3_000.0)
     }
 
+    @Test fun lapsSplitAtTheirStartTimes() {
+        // 3 m/s for 300 s, with laps starting at 100 s and 250 s.
+        val points = (0..300).map { point(it, it * 3.0) }
+        val d = analyze(Track("t", "running", listOf(points), listOf(100_000L, 250_000L)), 1000.0, ZONES_190)
+        assertEquals(3, d.laps.size)
+        assertEquals(d.samples.last().distM, d.laps.sumOf { it.distM }, 1e-6)
+        listOf(300.0, 450.0, 150.0).zip(d.laps) { m, lap -> assertEquals(m, lap.distM, 10.0) }
+        listOf(100_000L, 150_000L, 50_000L).zip(d.laps) { ms, lap -> assertEquals(ms.toDouble(), lap.movingMs.toDouble(), 3_000.0) }
+    }
+
+    @Test fun noLapsWithoutLapTimes() {
+        assertEquals(emptyList<Split>(), analyze(track((0..100).map { point(it, it * 3.0) }), 1000.0, ZONES_190).laps)
+    }
+
     @Test fun shortLastSplitIsKept() {
         val d = analyze(track((0..500).map { point(it, it * 3.0) }), 1000.0, ZONES_190)
         assertEquals(2, d.splits.size)

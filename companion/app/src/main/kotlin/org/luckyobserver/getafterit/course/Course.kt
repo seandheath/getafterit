@@ -6,7 +6,11 @@ import java.io.InputStream
 import javax.xml.parsers.SAXParserFactory
 import kotlin.math.PI
 import kotlin.math.asin
+import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -18,6 +22,8 @@ private const val OFF_COURSE_M = 50.0
 // out-and-back course is not matched to the wrong leg.
 private const val SEARCH_BACK_M = 50.0
 private const val SEARCH_AHEAD_M = 1000.0
+private const val CLOSED_M = 100.0
+private const val TIE_M = 10.0
 
 private fun rad(deg: Double) = deg * PI / 180
 
@@ -56,14 +62,26 @@ fun parseGpx(input: InputStream): List<LatLon> {
     return points
 }
 
-data class Progress(val remainingM: Double, val offCourse: Boolean)
+/**
+ * Where the runner is on a route followed for [Course.progress]'s laps: [remainingM] to the end of the
+ * last lap (null when repeating without end), [lap] from 1, and [lapRemainingM] to the end of that lap.
+ */
+data class Progress(val remainingM: Double?, val lap: Int, val lapRemainingM: Double, val offCourse: Boolean)
 
 class Course(val points: List<LatLon>) {
     private val cum = DoubleArray(points.size).also {
         for (i in 1 until points.size) it[i] = it[i - 1] + haversine(points[i - 1], points[i])
     }
+    /** One lap. */
     val totalM: Double = cum.last()
+    /** Ends where it starts, so it can be followed for laps. */
+    val closed = haversine(points.first(), points.last()) <= CLOSED_M
+    // Along the route repeated lap after lap.
     private var along = 0.0
+
+    init {
+        require(totalM > 0) { "GPX route has no length" }
+    }
 
     private class Hit(val off: Double, val along: Double)
 
@@ -84,22 +102,41 @@ class Course(val points: List<LatLon>) {
         return Hit(sqrt(cx * cx + cy * cy), cum[i] + t * (cum[i + 1] - cum[i]))
     }
 
+    // Searches each lap's copy of the route that overlaps minAlong..maxAlong. Where legs overlap, as on an
+    // out-and-back or at a lap's line, the nearest within TIE_M are equally likely, and the runner is on the
+    // first of them: they get to the later ones by running.
     private fun nearest(p: LatLon, minAlong: Double, maxAlong: Double): Hit? {
-        var best: Hit? = null
-        for (i in 0 until points.size - 1) {
-            if (cum[i + 1] < minAlong || cum[i] > maxAlong) continue
-            val r = project(i, p)
-            if (best == null || r.off < best.off) best = r
+        val hits = mutableListOf<Hit>()
+        for (lap in floor(max(0.0, minAlong) / totalM).toInt() until ceil(maxAlong / totalM).toInt()) {
+            val start = lap * totalM
+            for (i in 0 until points.size - 1) {
+                if (start + cum[i + 1] < minAlong || start + cum[i] > maxAlong) continue
+                val r = project(i, p)
+                // A segment can reach past the window: at the line, the end of one lap is the start of the next.
+                if (start + r.along in minAlong..maxAlong) hits += Hit(r.off, start + r.along)
+            }
         }
-        return best
+        val off = hits.minOfOrNull { it.off } ?: return null
+        return hits.filter { it.off <= off + TIE_M }.minBy { it.along }
     }
 
-    /** Advances along the course to [p]. While off course, the position along it stays put. */
-    fun progress(p: LatLon): Progress {
-        var best = nearest(p, along - SEARCH_BACK_M, along + SEARCH_AHEAD_M)
-        if (best == null || best.off > OFF_COURSE_M) best = nearest(p, 0.0, Double.MAX_VALUE)!!
-        val offCourse = best.off > OFF_COURSE_M
-        if (!offCourse) along = best.along
-        return Progress(totalM - along, offCourse)
+    /** Starts again from the route's start, for a new run. */
+    fun reset() {
+        along = 0.0
+    }
+
+    /**
+     * Advances along the route, followed for [laps] laps or, when null, repeated without end, to [p].
+     * While off course, the position along it stays put.
+     */
+    fun progress(p: LatLon, laps: Int?): Progress {
+        val end = laps?.let { it * totalM } ?: Double.MAX_VALUE
+        // Failing that, only forwards, as far as the next lap: the start of an earlier lap is just as near.
+        val best = nearest(p, along - SEARCH_BACK_M, min(end, along + SEARCH_AHEAD_M))?.takeIf { it.off <= OFF_COURSE_M }
+            ?: nearest(p, along - SEARCH_BACK_M, min(end, (floor(along / totalM) + 2) * totalM))
+        val offCourse = best == null || best.off > OFF_COURSE_M
+        if (!offCourse) along = best!!.along
+        val lap = min(floor(along / totalM).toInt() + 1, laps ?: Int.MAX_VALUE)
+        return Progress(laps?.let { end - along }, lap, lap * totalM - along, offCourse)
     }
 }
