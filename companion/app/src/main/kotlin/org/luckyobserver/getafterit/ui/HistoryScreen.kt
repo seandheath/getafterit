@@ -1,6 +1,5 @@
 package org.luckyobserver.getafterit.ui
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -61,12 +60,8 @@ import org.luckyobserver.getafterit.metrics.Calendar
 import org.luckyobserver.getafterit.metrics.Period
 import org.luckyobserver.getafterit.metrics.Records
 import org.luckyobserver.getafterit.metrics.RunSummary
-import org.luckyobserver.getafterit.metrics.Totals
-import org.luckyobserver.getafterit.metrics.buckets
-import org.luckyobserver.getafterit.metrics.periodTotals
 import org.luckyobserver.getafterit.settings.Settings
 import org.luckyobserver.getafterit.metrics.totals
-import org.luckyobserver.getafterit.metrics.weekStreak
 import java.io.Serializable
 import java.time.Instant
 import java.time.LocalDate
@@ -156,6 +151,7 @@ fun HistoryScreen(
 @Composable
 private fun RunItem(run: RunSummary, miles: Boolean, settings: Settings, onClick: () -> Unit, trailing: @Composable (() -> Unit)? = null) {
     ListItem(
+        leadingContent = { Box(Modifier.size(12.dp).clip(CircleShape).background(Color(settings.colorOf(run.activity)))) },
         headlineContent = {
             Text(
                 if (settings.isWorkout(run.activity)) {
@@ -198,7 +194,7 @@ private data class Shown(val period: Period, val start: LocalDate, val range: Pa
 }
 
 /**
- * Totals for the period shown against the one before, its calendar, a bar per period and the streak;
+ * Totals for the period shown and its calendar;
  * All shows records instead of a calendar. A custom range shows its totals and the weeks, months or mini
  * months that cover it, or nothing above the list when it's one day.
  * Tapping a day opens its activity, or lists them when there are several.
@@ -215,16 +211,16 @@ private fun Summary(
     onShown: (Shown) -> Unit,
 ) {
     val (period, start, range) = shown
-    val now = System.currentTimeMillis()
     val today = LocalDate.now(cal.zone)
     val isCurrent = start == cal.start(period, today)
     val oneDay = range != null && range.first == range.second
-    val (current, previous) = remember(runs, shown, settings) {
-        range?.let { totals(cal.between(runs, it.first, it.second.plusDays(1)), settings::isWorkout) to null }
-            ?: periodTotals(runs, settings::isWorkout, period, start, now, cal)
+    val current = remember(runs, shown, settings) {
+        totals(when {
+            range != null -> cal.between(runs, range.first, range.second.plusDays(1))
+            period == Period.ALL -> runs
+            else -> cal.between(runs, start, cal.next(period, start))
+        }, settings::isWorkout)
     }
-    val bars = remember(runs, period, start, settings) { buckets(runs, settings::isWorkout, period, start, cal) }
-    val streak = remember(runs) { weekStreak(runs, today, cal) }
     val records = remember(runs, settings) { Records(runs, settings::isWorkout, settings::isSki) }
     val byDay = remember(runs) { runs.groupBy { cal.day(it) } }
     var dayRuns by remember { mutableStateOf<List<RunSummary>?>(null) }
@@ -277,19 +273,12 @@ private fun Summary(
         }
         if (oneDay) return@Column
         Row {
-            Total("Activities", current.count.toString(), previous?.let { change(current.count.toDouble(), it.count.toDouble()) }, Modifier.weight(1f))
-            Total("Time", formatDuration(current.movingMs / 1000), previous?.let { change(current.movingMs.toDouble(), it.movingMs.toDouble()) }, Modifier.weight(1f))
+            Total("Activities", current.count.toString(), Modifier.weight(1f))
+            Total("Time", formatDuration(current.movingMs / 1000), Modifier.weight(1f))
         }
         Row {
-            Total("Distance", formatDistance(current.distM, miles), previous?.let { change(current.distM, it.distM) }, Modifier.weight(1f))
-            Total("Climb", formatElevation(current.gainM.roundToLong(), miles), previous?.let { change(current.gainM, it.gainM) }, Modifier.weight(1f))
-        }
-        if (previous != null) {
-            Text(
-                if (isCurrent) "Changes are against the same point last ${period.name.lowercase()}."
-                else "Changes are against the ${period.name.lowercase()} before.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Total("Distance", formatDistance(current.distM, miles), Modifier.weight(1f))
+            Total("Climb", formatElevation(current.gainM.roundToLong(), miles), Modifier.weight(1f))
         }
         val days = Days(byDay, settings::colorOf, today, range?.let { it.first..it.second }, pick)
         when {
@@ -323,8 +312,6 @@ private fun Summary(
                 }
             }
         }
-        if (range == null) Bars(bars, period, miles)
-        if (streak > 0) Text("$streak-week streak", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
     }
     if (picking) {
         // The picker's dates are midnight UTC in millis.
@@ -470,53 +457,10 @@ private fun DayCell(day: LocalDate, days: Days, compact: Boolean, modifier: Modi
     }
 }
 
-/** "+12%" or "-5%" from [before] to [now]; null when there's nothing to compare with. */
-private fun change(now: Double, before: Double): String? {
-    if (before <= 0) return null
-    val pct = ((now - before) / before * 100).roundToInt()
-    return if (pct >= 0) "+$pct%" else "$pct%"
-}
-
 @Composable
-private fun Total(label: String, value: String, change: String?, modifier: Modifier) {
+private fun Total(label: String, value: String, modifier: Modifier) {
     Column(modifier) {
         Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value, style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"))
-        change?.let {
-            Text(it, style = MaterialTheme.typography.labelMedium,
-                color = if (it.startsWith("-")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
-        }
-    }
-}
-
-/** Distance per period, or time when nothing in view has distance (workouts only); the current period is highlighted. */
-@Composable
-private fun Bars(bars: List<Pair<LocalDate, Totals>>, period: Period, miles: Boolean) {
-    val byDistance = bars.any { it.second.distM > 0 }
-    val values = bars.map { if (byDistance) it.second.distM else it.second.movingMs.toDouble() }
-    val max = values.maxOrNull()?.takeIf { it > 0 } ?: return
-    val format = when (period) {
-        Period.WEEK -> WEEK_LABEL
-        Period.MONTH -> MONTH_LABEL
-        Period.YEAR, Period.ALL -> YEAR_LABEL
-    }
-    val bar = MaterialTheme.colorScheme.primary
-    val past = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
-    Column {
-        Text(
-            (if (byDistance) "Distance, most " + formatDistance(max, miles) else "Time, most " + formatDuration(max.toLong() / 1000)),
-            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Canvas(Modifier.fillMaxWidth().height(96.dp).padding(top = 4.dp)) {
-            val slot = size.width / bars.size
-            values.forEachIndexed { i, v ->
-                val h = (v / max * size.height).toFloat()
-                drawRect(if (i == bars.lastIndex) bar else past, Offset(i * slot + slot * 0.15f, size.height - h), Size(slot * 0.7f, h))
-            }
-        }
-        Row {
-            Text(format.format(bars.first().first), style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
-            Text(format.format(bars.last().first), style = MaterialTheme.typography.labelSmall)
-        }
     }
 }

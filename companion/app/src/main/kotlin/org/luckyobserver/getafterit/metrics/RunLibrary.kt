@@ -103,6 +103,16 @@ object RunLibrary {
         writeIndex(dir(context), all(context).map { if (it.file == file) it.copy(title = title) else it })
     }
 
+    /** Records [file] as an activity of [activity] (an activity id, the GPX `<type>`). */
+    @Synchronized fun setActivity(context: Context, file: String, activity: String) {
+        val gpx = File(dir(context), file)
+        val text = gpx.readText()
+        val type = Regex("(<trk><name>.*?</name>)<type>.*?</type>")
+        check(type.containsMatchIn(text)) { "$file has no track type to change" }
+        gpx.writeText(text.replaceFirst(type, "$1" + Regex.escapeReplacement("<type>${RunRecorder.escape(activity)}</type>")))
+        writeIndex(dir(context), all(context).map { if (it.file == file) it.copy(activity = activity) else it })
+    }
+
     /** Removes the activity saved as [file]; the index drops it on the next [all]. */
     @Synchronized fun delete(context: Context, file: String) {
         File(dir(context), file).delete()

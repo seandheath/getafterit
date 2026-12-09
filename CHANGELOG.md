@@ -1,5 +1,15 @@
 # Changelog
 
+## release-0.3.3 (2026-12-08)
+
+- Released version 0.3.3.
+- History no longer shows the 12-period bar chart, week streak, or percentage change against the previous period.
+- History list rows now show a colored dot for each activity.
+- A saved activity’s type can now be changed to another type of the same kind.
+- A new activity is saved when you tap Save, or discarded when you go Back.
+- Activity pages now open at the top.
+- Saved activity pages now lead with their map, including for workouts; tapping the map opens the start in the Maps app.
+
 ## release-0.3.2 (2026-12-08)
 
 - Version 0.3.2

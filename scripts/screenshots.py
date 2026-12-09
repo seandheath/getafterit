@@ -264,7 +264,8 @@ def nodes():
 
 
 def find(text, n=0):
-    hits = [(x, y) for t, x, y in nodes() if t == text]
+    """The [n]th element whose text or description is [text], a regex (plain text matches itself)."""
+    hits = [(x, y) for t, x, y in nodes() if re.fullmatch(text, t)]
     return hits[n] if -len(hits) <= n < len(hits) else None
 
 
@@ -425,7 +426,7 @@ def phone(data, res, streams):
     shot("phone-ski-history.png")
     tap("A-Basin day", wait=8)
     shot("phone-ski-activity.png")
-    scroll_to("Runs", y=250, n=-1)
+    scroll_to("Run 1 · .*", y=250)  # the list's first run; "Runs" is also a figure at the top
     shot("phone-ski-runs.png")
     back()
     earlier, stream = streams["ski"]
@@ -574,8 +575,7 @@ def watch(prefs_xml, res):
     pebble("emu-button", "click", "select")
     time.sleep(1)
     watch_shot("watch-ski.png")
-    send({111: Uint8(1)})
-    pebble("kill")
+    send({111: Uint8(1)})  # the emulator stays up: libpebble2's reader thread can't be stopped and dies loudly with it
 
 
 def main():

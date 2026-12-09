@@ -50,51 +50,6 @@ class Calendar(val zone: ZoneId, private val weekStart: DayOfWeek) {
 }
 
 /**
- * Totals for the period beginning [start] and for the one before it. For the period still under way,
- * the one before counts only up to the same point, for "vs last week"; for a past period both are whole.
- */
-fun periodTotals(
-    runs: List<RunSummary>, isWorkout: (String) -> Boolean, period: Period, start: LocalDate, nowMs: Long, cal: Calendar,
-): Pair<Totals, Totals?> {
-    if (period == Period.ALL) return totals(runs, isWorkout) to null
-    val prevStart = cal.previous(period, start)
-    val next = cal.next(period, start)
-    if (nowMs >= cal.millis(next)) return totals(cal.between(runs, start, next), isWorkout) to totals(cal.between(runs, prevStart, start), isWorkout)
-    val elapsed = nowMs - cal.millis(start)
-    val current = runs.filter { it.startMs >= cal.millis(start) && it.startMs <= nowMs }
-    val previous = runs.filter { it.startMs >= cal.millis(prevStart) && it.startMs <= cal.millis(prevStart) + elapsed }
-    return totals(current, isWorkout) to totals(previous, isWorkout)
-}
-
-/** The last [count] periods, oldest first, each with its start day; for All, every year since the first activity. */
-fun buckets(
-    runs: List<RunSummary>, isWorkout: (String) -> Boolean, period: Period, today: LocalDate, cal: Calendar, count: Int = 12,
-): List<Pair<LocalDate, Totals>> {
-    val last = cal.start(period, today)
-    val first = if (period == Period.ALL) {
-        cal.start(period, runs.minOfOrNull { cal.day(it) } ?: today)
-    } else {
-        generateSequence(last) { cal.previous(period, it) }.elementAt(count - 1)
-    }
-    return generateSequence(first) { cal.next(period, it) }.takeWhile { !it.isAfter(last) }
-        .map { start -> start to totals(cal.between(runs, start, cal.next(period, start)), isWorkout) }
-        .toList()
-}
-
-/** Weeks in a row, ending this week or last, with at least one activity. */
-fun weekStreak(runs: List<RunSummary>, today: LocalDate, cal: Calendar): Int {
-    val weeks = runs.map { cal.start(Period.WEEK, cal.day(it)) }.toSet()
-    var week = cal.start(Period.WEEK, today)
-    if (week !in weeks) week = cal.previous(Period.WEEK, week)  // this week isn't over yet
-    var streak = 0
-    while (week in weeks) {
-        streak++
-        week = cal.previous(Period.WEEK, week)
-    }
-    return streak
-}
-
-/**
  * Each day's recordings of a ski activity ([isSki]) as one, as History shows them: a stop for lunch
  * doesn't split the day. As History counts skiing, distance is downhill distance only and riding a
  * lift isn't climb.

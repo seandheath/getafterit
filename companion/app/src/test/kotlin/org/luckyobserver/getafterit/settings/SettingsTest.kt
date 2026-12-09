@@ -95,6 +95,14 @@ class SettingsTest {
         assertArrayEquals(byteArrayOf(2, 3), ski.copyOfRange(16, 18))
     }
 
+    @Test fun kindOfFallsBackForTypesWithNoActivity() {
+        val s = Settings(activities = STARTER_ACTIVITIES + Activity("crossfit", "CrossFit", 0, kind = Kind.WORKOUT))
+        assertEquals(Kind.WORKOUT, s.kindOf("crossfit"))
+        assertEquals(Kind.SKI, s.kindOf("snowboarding"))
+        assertEquals(Kind.WORKOUT, s.kindOf("workout"))
+        assertEquals(Kind.GPS, s.kindOf("trail_running"))  // imported, no activity
+    }
+
     @Test fun rejectsActivitiesTheWatchCantHold() {
         val nine = (1..9).map { Activity("a$it", "A$it", 0) }
         assertNotNull(Settings(activities = nine, activity = "a1").problem())

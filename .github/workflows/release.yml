@@ -1,8 +1,12 @@
 # Builds the watchapp and phone app for each release tag and attaches them to a
 # GitHub Release. Only runs on GitHub; the Gitea development repo skips it.
+# Pushes to main only test and build, to save the Gradle cache: a tag run can read
+# a cache saved on main but not one saved by another tag, and Maven Central
+# rate-limits runners that download everything each time.
 name: Release
 on:
   push:
+    branches: [main]
     tags: ["*"]
 permissions:
   contents: write
@@ -16,10 +20,13 @@ jobs:
       # AppArmor blocks by default.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - uses: cachix/install-nix-action@v31
+      # Saves the cache on main, only reads it on tags.
+      - uses: gradle/actions/setup-gradle@v6
       - run: make test build
       # Signed with the release key from the repository's secrets, so each
       # release installs over the previous one.
       - name: Build the phone app
+        if: startsWith(github.ref, 'refs/tags/')
         env:
           RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
@@ -30,6 +37,7 @@ jobs:
           echo "$RELEASE_KEYSTORE_B64" | base64 -d > "$RELEASE_KEYSTORE"
           make companion-release
       - name: Publish
+        if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

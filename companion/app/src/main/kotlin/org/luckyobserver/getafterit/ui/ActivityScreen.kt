@@ -1,5 +1,6 @@
 package org.luckyobserver.getafterit.ui
 
+import android.content.Intent
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
@@ -56,6 +57,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.luckyobserver.getafterit.R
@@ -109,12 +111,16 @@ fun ActivityScreen(
     onShare: () -> Unit,
     onSaveAsRoute: () -> Unit,
     onRename: (String) -> Unit,
+    /** Records it as another activity of the same kind, by id. */
+    onChangeActivity: (String) -> Unit,
     onDelete: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
     val detail by produceState<ActivityDetail?>(null, run.file) { value = load() }
     var cursor by remember { mutableStateOf<Int?>(null) }  // index into the samples, from the charts
     var renaming by remember { mutableStateOf(false) }
+    var changing by remember { mutableStateOf(false) }
+    val sameKind = settings.activities.filter { it.kind == settings.kindOf(run.activity) }
     var shownRun by remember { mutableStateOf<SkiRun?>(null) }
     val workout = settings.isWorkout(run.activity)
     val ski = settings.isSki(run.activity)
@@ -130,6 +136,7 @@ fun ActivityScreen(
                         add("Share GPX" to onShare)
                         if (!workout) add("Save as route" to onSaveAsRoute)
                         add("Rename" to { renaming = true })
+                        if (sameKind.any { it.id != run.activity }) add("Change activity" to { changing = true })
                         add("Delete" to onDelete)
                     })
                 },
@@ -137,6 +144,14 @@ fun ActivityScreen(
         },
     ) { padding ->
         Column(Modifier.padding(padding).verticalScroll(rememberScrollState())) {
+            val splitM = if (miles) METERS_PER_MILE else 1000.0
+            // A workout records where it was done, so its map is that spot.
+            Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().aspectRatio(MAP_W.toFloat() / MAP_H)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.shapes.large)) {
+                detail?.let { d ->
+                    ActivityMap(d, splitM.takeIf { !ski && !workout }, ski, shownRun, cursor?.let { d.samples[it] }, Modifier.fillMaxSize())
+                }
+            }
             Text(
                 listOf(DATE.format(Instant.ofEpochMilli(run.startMs)), settings.nameOf(run.activity)).filter { it.isNotEmpty() }.joinToString(" · "),
                 style = MaterialTheme.typography.labelLarge,
@@ -149,12 +164,6 @@ fun ActivityScreen(
                 CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally).padding(32.dp))
                 return@Column
             }
-            val splitM = if (miles) METERS_PER_MILE else 1000.0
-            if (!workout) {
-                ActivityMap(d, splitM.takeIf { !ski }, ski, shownRun, cursor?.let { d.samples[it] },
-                    Modifier.padding(horizontal = 16.dp).fillMaxWidth().aspectRatio(MAP_W.toFloat() / MAP_H)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.shapes.large))
-            }
             Charts(d, workout, miles, if (settings.usesSpeed(run.activity)) "Speed" else "Pace", rate, cursor) { cursor = it }
             if (ski) {
                 if (d.skiRuns.isNotEmpty()) SkiRuns(d.skiRuns, miles, shownRun) { shownRun = it.takeIf { it != shownRun } }
@@ -165,6 +174,13 @@ fun ActivityScreen(
             }
             if (d.zoneMs.any { it > 0 }) Zones(d.zoneMs, d.zoneStarts)
             if (d.pauses.isNotEmpty()) Pauses(d, miles) { cursor = d.samples.indexOf(it) }
+        }
+    }
+    if (changing) {
+        ChoiceDialog("Activity", sameKind.map { it.name }, sameKind.indexOfFirst { it.id == run.activity },
+            onDismiss = { changing = false }) {
+            onChangeActivity(sameKind[it].id)
+            changing = false
         }
     }
     if (renaming) {
@@ -458,7 +474,9 @@ private fun ActivityMap(d: ActivityDetail, splitM: Double?, ski: Boolean, shownR
         if (splitM == null) return@remember emptyList()
         generateSequence(1) { it + 1 }.map { k -> d.samples.firstOrNull { it.distM >= k * splitM } }.takeWhile { it != null }.filterNotNull().toList()
     }
-    Box(modifier) {
+    val start = d.samples.first().point
+    // A pin at the start, in whatever app handles map links.
+    Box(modifier.clickable { context.startActivity(Intent(Intent.ACTION_VIEW, "geo:0,0?q=${start.lat},${start.lon}".toUri())) }) {
         val f = fitted
         if (f == null) {
             Text("Loading map…", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.align(Alignment.Center))

@@ -575,6 +575,13 @@ class MainActivity : ComponentActivity() {
                         refreshHistory()
                     }
                 },
+                onChangeActivity = { activity ->
+                    lifecycleScope.launch {
+                        withContext(Dispatchers.IO) { run.parts.forEach { RunLibrary.setActivity(this@MainActivity, it, activity) } }
+                        openRun = run.copy(activity = activity)
+                        refreshHistory()
+                    }
+                },
                 onDelete = {
                     openRun = null
                     deleteRun(run)

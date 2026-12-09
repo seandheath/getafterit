@@ -14,14 +14,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -29,7 +33,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -139,21 +142,42 @@ fun SettingsScreen(
 ) {
     var s by remember { mutableStateOf(initial) }
     var page by rememberSaveable { mutableStateOf<String?>(null) }  // the id of the activity whose page is open
+    var unsaved by rememberSaveable { mutableStateOf<String?>(null) }  // a just-added activity, until Save or Discard
+    var discarding by remember { mutableStateOf(false) }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     val problem = s.problem() ?: "Pick an offline map file first.".takeIf { s.tileSource == TILES_OFFLINE && offline.map == null }
     LaunchedEffect(s, problem) { if (problem == null && s != initial) onChange(s) }
 
-    val back = { if (page != null) page = null else onBack() }
+    val back = {
+        when {
+            page != null && page == unsaved -> discarding = true
+            page != null -> page = null
+            else -> onBack()
+        }
+    }
+    val save: () -> Unit = {
+        val name = s.activities.first { it.id == unsaved }.name
+        unsaved = null
+        page = null
+        scope.launch { snackbar.showSnackbar("$name added") }
+    }
+    // Each activity page opens at its top; the main list keeps its place for coming back.
+    val listScroll = rememberScrollState()
+    val pageScroll = rememberSaveable(page, saver = ScrollState.Saver) { ScrollState(0) }
     BackHandler(onBack = back)
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text(page?.let { id -> s.activities.first { it.id == id }.name } ?: "Settings") },
                 navigationIcon = { IconButton(onClick = back) { Icon(painterResource(R.drawable.ic_arrow_back), "Back") } },
+                actions = { if (page != null && page == unsaved) TextButton(onClick = save) { Text("Save") } },
             )
         },
     ) { padding ->
-        Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+        Column(Modifier.padding(padding).verticalScroll(if (page == null) listScroll else pageScroll).padding(bottom = 16.dp)) {
             problem?.let {
                 Text(
                     it,
@@ -164,7 +188,7 @@ fun SettingsScreen(
                 )
             }
             when (val id = page) {
-                null -> Overview(s, offline, strap, onEdit = { s = it }, onOpenActivity = { page = it })
+                null -> Overview(s, offline, strap, onEdit = { s = it }, onOpenActivity = { page = it }, onAdded = { page = it; unsaved = it })
                 else -> ActivityPage(
                     s.activities.first { it.id == id },
                     s.overlay,
@@ -172,16 +196,39 @@ fun SettingsScreen(
                     onEdit = { a -> s = s.withActivity(a) },
                     onDelete = {
                         page = null
+                        unsaved = null
                         s = s.copy(activities = s.activities.filter { it.id != id }).pickOnWatch()
                     },
                 )
             }
+            if (page != null && page == unsaved) {
+                Button(onClick = save, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) { Text("Save") }
+            }
         }
+    }
+    if (discarding) {
+        val id = unsaved!!
+        AlertDialog(
+            onDismissRequest = { discarding = false },
+            title = { Text("Discard new activity?") },
+            text = { Text("${s.activities.first { it.id == id }.name} won't be added.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    discarding = false
+                    unsaved = null
+                    page = null
+                    s = s.copy(activities = s.activities.filter { it.id != id }).pickOnWatch()
+                }) { Text("Discard") }
+            },
+            dismissButton = { TextButton(onClick = { discarding = false }) { Text("Keep editing") } },
+        )
     }
 }
 
 @Composable
-private fun Overview(s: Settings, offline: OfflineMapState, strap: StrapState, onEdit: (Settings) -> Unit, onOpenActivity: (String) -> Unit) {
+private fun Overview(
+    s: Settings, offline: OfflineMapState, strap: StrapState, onEdit: (Settings) -> Unit, onOpenActivity: (String) -> Unit, onAdded: (String) -> Unit,
+) {
     Group("General", "${if (s.miles) "Miles" else "Kilometres"} · backlight ${if (s.backlight) "always on" else "normal"}") {
         ChoiceRow("Units", listOf("Kilometres", "Miles"), if (s.miles) 1 else 0) { onEdit(s.copy(miles = it == 1)) }
         SwitchRow("Keep watch backlight on", null, s.backlight) { onEdit(s.copy(backlight = it)) }
@@ -191,7 +238,7 @@ private fun Overview(s: Settings, offline: OfflineMapState, strap: StrapState, o
 
     val onWatch = s.watchActivities.size
     Group("Activities", "$onWatch of ${s.activities.size} on the watch", attention = onWatch !in 1..MAX_WATCH_ACTIVITIES) {
-        Activities(s, onEdit, onOpenActivity)
+        Activities(s, onEdit, onOpenActivity, onAdded)
     }
 
     val strapStatus = when {
@@ -263,7 +310,7 @@ private fun SkiTrailMap(o: OfflineMapState) {
 
 /** The activities in order, each with its color, summary and on-watch switch; drag to reorder, tap to open. */
 @Composable
-private fun Activities(s: Settings, onEdit: (Settings) -> Unit, onOpenActivity: (String) -> Unit) {
+private fun Activities(s: Settings, onEdit: (Settings) -> Unit, onOpenActivity: (String) -> Unit, onAdded: (String) -> Unit) {
     Hint(
         "The watch and the Start screen list the activities switched on here, at most $MAX_WATCH_ACTIVITIES, in this order; " +
             "the top one is picked until you pick another. Drag the handle to reorder.",
@@ -337,7 +384,7 @@ private fun Activities(s: Settings, onEdit: (Settings) -> Unit, onOpenActivity: 
             val id = generateSequence(1) { it + 1 }.map { if (it == 1) base else "${base}_$it" }.first { c -> s.activities.none { it.id == c } }
             onEdit(s.copy(activities = s.activities + Activity(id, name, ACTIVITY_PALETTE[s.activities.size % ACTIVITY_PALETTE.size])))
             adding = false
-            onOpenActivity(id)
+            onAdded(id)
         }
     }
 }
@@ -620,29 +667,6 @@ private fun ChoiceRow(title: String, options: List<String>, selected: Int, onSel
             choosing = false
         }
     }
-}
-
-@Composable
-private fun ChoiceDialog(title: String, options: List<String>, selected: Int, onDismiss: () -> Unit, onSelect: (Int) -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            LazyColumn {
-                itemsIndexed(options) { i, name ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth().selectable(selected = i == selected, role = Role.RadioButton) { onSelect(i) },
-                    ) {
-                        RadioButton(selected = i == selected, onClick = null, modifier = Modifier.padding(12.dp))
-                        Text(name)
-                    }
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
 }
 
 /** A color from [ACTIVITY_PALETTE]; the row shows it and opens a dialog of swatches. */

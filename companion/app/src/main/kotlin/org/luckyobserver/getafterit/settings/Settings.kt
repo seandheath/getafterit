@@ -147,6 +147,9 @@ data class Settings(
 
     fun isSki(type: String): Boolean = find(type)?.kind == Kind.SKI
 
+    /** The kind of the activity, or of the type as [isWorkout] and [isSki] read it when no activity has that id. */
+    fun kindOf(type: String): Kind = find(type)?.kind ?: if (type == "workout") Kind.WORKOUT else Kind.GPS
+
     fun usesSpeed(type: String): Boolean = find(type)?.speed ?: false
 
     /** Where online tiles come from; unused with [TILES_OFFLINE]. */
