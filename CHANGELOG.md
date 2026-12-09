@@ -1,5 +1,10 @@
 # Changelog
 
+## release-0.3.2 (2026-12-08)
+
+- Version 0.3.2
+- Added `make release major`, `make release minor`, and `make release patch` to automatically bump the latest release tag and watch app version.
+
 ## release-0.3.1 (2026-12-08)
 
 - Fixed run statistics being cleared after a second run.
