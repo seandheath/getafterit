@@ -1,0 +1,193 @@
+package org.luckyobserver.getafterit.pebble
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlin.test.AfterTest
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlin.test.Test
+import org.luckyobserver.getafterit.course.LatLon
+import org.luckyobserver.getafterit.metrics.HeartRateLog
+import org.luckyobserver.getafterit.metrics.SkiState
+import org.luckyobserver.getafterit.peripheral.Fix
+import org.luckyobserver.getafterit.peripheral.MapView
+import org.luckyobserver.getafterit.peripheral.PeripheralHost
+import org.luckyobserver.getafterit.peripheral.Recording
+import org.luckyobserver.getafterit.peripheral.LapTotals
+import org.luckyobserver.getafterit.peripheral.Stats
+import org.luckyobserver.getafterit.peripheral.TimerStats
+import org.luckyobserver.getafterit.recording.Phase
+import org.luckyobserver.getafterit.settings.Settings
+
+/** A host whose state the test sets; it draws no maps unless a test overrides [mapView]. */
+internal open class FakeHost : PeripheralHost {
+    override val settings = MutableStateFlow(Settings())
+    override val recording = MutableStateFlow<Recording?>(null)
+    override val stats = MutableStateFlow<Stats?>(null)
+    override val fix = MutableStateFlow<Fix?>(null)
+    override val strapBpm = MutableSharedFlow<Int?>(replay = 1)
+    var picked: String? = null
+    var backfilled: Triple<String, HeartRateLog, Boolean>? = null
+    override fun lastPlace(): LatLon? = null
+    override fun setLive(live: Boolean) {}
+    override fun pick(activityId: String) { picked = activityId }
+    var canRecord = true
+    override fun start(): Boolean {
+        if (canRecord) recording.value = recording.value ?: Recording(1, false)
+        return canRecord
+    }
+    override suspend fun stop() { recording.value = null }
+    override fun setPaused(paused: Boolean) { recording.value = recording.value?.copy(paused = paused) }
+    override fun bookmark(timeMs: Long, note: String) {}
+    var laps = 0
+    override fun lap(timeMs: Long) { laps++ }
+    override fun deleteLastLap() { laps-- }
+    override fun heartRate(bpm: Int) {}
+    override suspend fun backfill(activityName: String, log: HeartRateLog, stopped: Boolean) {
+        backfilled = Triple(activityName, log, stopped)
+    }
+    override suspend fun mapView(at: LatLon, zoom: Int, headingDeg: Double, scrollX: Int, scrollY: Int, width: Int, height: Int): MapView? = null
+}
+
+class PebbleSessionTest {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    private val host = FakeHost()
+    private val sent = mutableListOf<Message>()
+    private var paired = true
+    private var update: String? = null
+    private val session = PebbleSession(host, scope, { sent += it; true }, { paired }) { u, _, _ -> update = u }
+
+    @AfterTest fun tearDown() = scope.cancel()
+
+    /** A message from a watch speaking this protocol. */
+    private fun watch(vararg items: Pair<UInt, Value>): Message =
+        mapOf(Keys.PROTOCOL to Value.UInt32(Protocol.VERSION.toLong())) + items
+
+    private fun receive(msg: Message) = runBlocking { session.receive(msg) }
+
+    private fun one(n: Int) = Value.UInt32(n.toLong())
+
+    private fun lastWith(key: UInt) = sent.last { key in it }
+
+    @Test fun keysFromANewerMinorAreAcked() {
+        assertEquals(true, receive(watch(250u to one(1))))
+    }
+
+    @Test fun aWatchOnAnotherMajorIsOnlyToldWhichAppToUpdate() {
+        val newer = mapOf(Keys.PROTOCOL to one((Protocol.MAJOR + 1) shl 8), Keys.CMD_START to one(1))
+        assertEquals(true, receive(newer))
+        assertNotNull(update)
+        assertEquals(Value.Text(update!!), lastWith(Keys.ERROR)[Keys.ERROR])
+        assertEquals(null, host.recording.value)
+    }
+
+    @Test fun lapOnTheWatchStartsALapAndTheWatchHearsOfIt() {
+        host.start()
+        receive(watch(Keys.LAP_PRESSED to one(1)))
+        assertEquals(1, host.laps)
+        host.stats.value = Stats(
+            600, 2000, 300, 0, 0, 660, null, null, 0, 0, 0, 0, 0.0, SkiState.LIFT,
+            lap = 2, lapStartS = 400, lapStartM = 1500, lapStartMovingS = 380,
+            lastLap = LapTotals(400, 1500, 380), splitStartMovingS = 0, lastSplitS = null,
+        )
+        val m = lastWith(Keys.LAP)
+        assertEquals(Value.UInt16(2), m[Keys.LAP])
+        assertEquals(Value.UInt32(260), m[Keys.LAP_S])
+        assertEquals(Value.UInt32(1500), m[Keys.LAST_LAP_M])
+    }
+
+    @Test fun aWorkoutTimerGoesWithTheStats() {
+        host.start()
+        host.stats.value = Stats(
+            0, 0, null, 0, 0, 200, null, null, 0, 0, 0, 0, 0.0, SkiState.LIFT, 1, 0, 0, 0, null, 0, null,
+            TimerStats(3, 5, Phase.REST, 25, 155, 400),
+        )
+        val m = lastWith(Keys.TIMER_ROUND)
+        assertEquals(Value.UInt16(5), m[Keys.TIMER_ROUNDS])
+        assertEquals(Value.UInt8(1), m[Keys.TIMER_PHASE])
+        assertEquals(Value.Int32(25), m[Keys.TIMER_LEFT_S])
+        assertEquals(Value.UInt32(400), m[Keys.TIMER_WORK_S])
+    }
+
+    @Test fun zoneTimesGoAsZoneAndAbove() {
+        host.start()
+        host.stats.value = Stats(
+            0, 0, null, 0, 0, 200, null, null, 0, 0, 0, 0, 0.0, SkiState.LIFT, 1, 0, 0, 0, null, 0, null,
+            zoneS = listOf(10, 20, 30, 40, 50), zoneNowS = 7, sunsetMs = 1_800_000_000_000,
+        )
+        val m = lastWith(Keys.ZONE_NOW_S)
+        assertEquals(Value.UInt32(7), m[Keys.ZONE_NOW_S])
+        assertEquals(Value.UInt32(140), m[Keys.ZONE_2_UP_S])
+        assertEquals(Value.UInt32(50), m[Keys.ZONE_5_S])
+        assertEquals(Value.Int32(1_800_000_000), m[Keys.SUNSET])
+    }
+
+    @Test fun theWatchPicksByIndexAmongAllActivities() {
+        receive(watch(Keys.MODE to one(2)))
+        assertEquals(host.settings.value.activities[2].id, host.picked)
+    }
+
+    @Test fun aStartFromTheWatchNeedsTheCompanionAssociation() {
+        paired = false
+        assertEquals(false, receive(watch(Keys.CMD_START to one(1))))
+        assertEquals(null, host.recording.value)
+        paired = true
+        assertEquals(true, receive(watch(Keys.CMD_START to one(1))))
+        assertNotNull(host.recording.value)
+        assertEquals(Value.UInt8(0), lastWith(Keys.RUN_STARTED)[Keys.RUN_PAUSED])
+    }
+
+    @Test fun aStartThePhoneCantRecordIsRefusedWithWhy() {
+        host.canRecord = false
+        assertEquals(false, receive(watch(Keys.CMD_START to one(1))))
+        assertEquals(null, host.recording.value)
+        assertEquals(Value.Text("Allow location all the time for Get After It on the phone"), lastWith(Keys.ERROR)[Keys.ERROR])
+    }
+
+    @Test fun aStopFromTheWatchSavesThenTellsIt() {
+        host.start()
+        assertEquals(true, receive(watch(Keys.CMD_STOP to one(1))))
+        assertEquals(null, host.recording.value)
+        assertTrue(Keys.RUN_STOPPED in sent.last())
+    }
+
+    @Test fun pausingOnEitherSideShowsOnTheOther() {
+        host.start()
+        receive(watch(Keys.PAUSED to one(1)))
+        assertEquals(true, host.recording.value?.paused)
+        host.setPaused(false)
+        assertEquals(Value.UInt8(0), lastWith(Keys.RUN_PAUSED)[Keys.RUN_PAUSED])
+    }
+
+    @Test fun settingsSavedOnThePhoneGoToTheWatch() {
+        receive(watch(Keys.HELLO to one(1)))
+        host.settings.value = Settings(miles = false)
+        assertEquals(Value.Int32(0), lastWith(Keys.SET_MILES)[Keys.SET_MILES])
+    }
+
+    @Test fun aWorkoutArrivesInPiecesInOrderOrIsRefused() {
+        val record = byteArrayOf(0, 0, 0, 0) + "RUN".toByteArray() + 0 + byteArrayOf(100, 110)
+        fun piece(offset: Int, bytes: ByteArray) = Keys.WORKOUT to Value.Bytes(byteArrayOf(offset.toByte(), 0) + bytes)
+        assertEquals(true, receive(watch(piece(0, record.copyOfRange(0, 5)))))
+        assertEquals(false, receive(watch(piece(7, record.copyOfRange(7, record.size)))))
+        assertEquals(true, receive(watch(piece(5, record.copyOfRange(5, record.size)))))
+        assertEquals(true, receive(watch(Keys.WORKOUT_END to one(record.size), Keys.STOPPED to one(1))))
+        val (name, log, stopped) = host.backfilled!!
+        assertEquals("Run", name)
+        assertEquals(listOf(100, 110), log.points.map { it.hr })
+        assertTrue(stopped)
+    }
+
+    @Test fun aWorkoutOfTheWrongLengthIsRefused() {
+        receive(watch(Keys.WORKOUT to Value.Bytes(byteArrayOf(0, 0, 1, 2, 3))))
+        assertEquals(false, receive(watch(Keys.WORKOUT_END to one(4))))
+        assertEquals(null, host.backfilled)
+    }
+}

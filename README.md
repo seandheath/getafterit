@@ -1,18 +1,17 @@
-<p align="center"><img src="resources/images/menu_icon.svg" width="120" alt="Get After It logo: a goat"></p>
+<p align="center"><img src="docs/logo.svg" width="120" alt="Get After It logo: a goat"></p>
 
 <h1 align="center">Get After It</h1>
 
 > [!WARNING]
 > Get After It is in alpha. Expect bugs and changes from one release to the next, and
-> share or back up the GPX files of activities you want to keep.
+> turn on **Settings → Backup** to keep a copy of your activities, routes and settings.
 
-An open source run, hike, ski and workout tracker for the Pebble Time 2, with an Android companion
-app that records your activities, draws a live map on the watch and keeps your
-history on the phone. No account and no cloud: everything stays on your phone.
+An open source run, hike, ski and workout tracker for Android that records your activities and keeps
+your history on the phone, with a Pebble Time 2 watch app,
+[Get After It for Pebble](https://github.com/seandheath/getafterit-pebble), that controls the
+recording and shows a live map. No account and no cloud: everything stays on your phone.
 
 <p align="center">
-  <img src="docs/screenshots/watch-map.png" width="240" alt="The watch following a route around the Central Park Reservoir">
-  &nbsp;&nbsp;
   <img src="docs/screenshots/phone-activity.png" width="240" alt="The finished run on the phone, with its map, elevation and pace">
 </p>
 
@@ -21,13 +20,20 @@ history on the phone. No account and no cloud: everything stays on your phone.
 - **Activities**, picked on the watch or the phone: Run, Hike, Bike, Walk, Workout, Ski and
   Snowboard to start with, and any you add, each with its own name, color and screens. Each is built
   on one of three bases:
-  - **GPS**: records a track, with a live map (or stats screens only), following a GPX route or
-    just your breadcrumb trail. Shows pace or speed.
+  - **GPS**: records a track, with live map and stats screens, following a GPX route or
+    just your breadcrumb trail.
   - **Workout**: heart rate and time; the phone records heart rate at the place you started.
   - **Ski**: a GPS track split into runs and lifts, with runs, vertical, downhill distance and top
     speed, over a map of the pistes. See [Skiing](#skiing).
+- **The phone holds the recording.** Starting, pausing, resuming and bookmarking need it: while the
+  watch can't reach it they show "Watch disconnected" and change nothing. Stopping asks first; confirmed,
+  the watch stops, and the phone, which records on meanwhile, stops at that moment once they reconnect.
+  While apart, or with the watch app closed (a background worker takes over), the watch keeps heart
+  rate and fills the phone's gaps with it when they reconnect.
 - **Recording** on the phone: distance, moving time, current and average pace, and
-  climb (from the barometer when the phone has one). Hold Select to pause.
+  climb (from the barometer when the phone has one). Hold Select to pause; auto-pause when you stop
+  is set per activity. Press Select, or tap Bookmark on the phone, to bookmark a moment; double press
+  Select, or tap Lap, to start a new lap. The watch's buttons can be changed on its settings page.
 - **Heart rate** from the watch, or from a Bluetooth chest strap (e.g. Polar H10)
   connected directly to the phone.
 - **Maps** from OpenStreetMap tiles (downloaded as you go and cached) or an offline
@@ -35,30 +41,26 @@ history on the phone. No account and no cloud: everything stays on your phone.
 - **Routes**: load a GPX route; the watch shows distance to go and can warn when
   you're off route. A route that ends where it starts can be followed for laps.
 - **History**: every activity is saved as GPX and can be shared. Import your past
-  activities from OpenTracks (KMZ/KML/GPX) or any GPX file.
+  activities from OpenTracks (KMZ/KML/GPX) or any GPX file. Attach photos and files to an activity,
+  or take a photo when you finish, and show a photo in place of its map.
+- **Backup** to a folder you pick: activities with their attachments, routes as GPX, and the settings, kept up to date
+  and restored from after a reinstall or on a new phone.
 
 ## Requirements
 
-- Pebble Time 2.
-- An Android phone (8.0 or later) with the Core Devices Pebble app, paired with the watch.
+- An Android phone (8.0 or later).
 - Optional: a Bluetooth heart rate chest strap (e.g. Polar H10).
+- Optional: a Pebble Time 2 with the Core Devices Pebble app and
+  [Get After It for Pebble](https://github.com/seandheath/getafterit-pebble).
 
 ## Installing
-
-### Phone app
 
 1. From the [latest release](../../releases/latest), download the `.apk` on your phone.
 2. Open it from your browser's downloads or a file manager. Android asks once to allow installing
    apps from that source; allow it, go back and tap **Install**. Later releases install over earlier
    ones and keep your activities and routes.
 
-### Watch app
-
-1. From the same release, download the `.pbw` on your phone.
-2. Open it and choose the Pebble app. The Pebble app installs it on the watch, where it appears in
-   the app list as **Get After It**.
-
-The watch app needs the phone app: without it the watch shows "Phone app needed".
+For the watch app, see [Get After It for Pebble](https://github.com/seandheath/getafterit-pebble).
 
 ### First run
 
@@ -72,23 +74,28 @@ Open Get After It on the phone. Until everything is in place it shows a setup li
 - **Pair the watch for background access**: lets the watch start and stop activities while the
   phone app is closed.
 
-The list goes away once everything is done. The app then has three tabs, **Start**, **Routes** and
-**History**, with **Settings** at the top right; **Start** shows **Watch connected** when the watch is reachable.
+The list goes away once everything is done. The app then has three tabs, **Start**, **Stats** and **History**,
+with **Settings** at the top right; **Start** shows **Watch connected** when the watch is reachable.
 
 ## Configuring
 
 Everything is set on the phone in **Settings**; changes reach the watch straight away.
 
-<table><tr><td align="center" valign="top"><img src="docs/screenshots/phone-settings.png" width="200" alt="Settings"><br><sub>Settings</sub></td></tr></table>
-
 ### General
 
-- **Units**: kilometres or miles.
-- **Heart rate zones**: the five zones used by the HR zone field, the Workout screen and each
-  activity's time in zones. One switch picks how they're set: **Birthday** (percents of 220 − age),
-  **% of max** (percents of a max heart rate you set; 50, 60, 70, 80 and 90% to begin with) or
-  **Fixed bpm** (the heart rate each zone starts at).
-- **Keep watch backlight on** during an activity.
+- **Units**: kilometres or miles; **Clock**: 12- or 24-hour.
+- **Weeks start on** and **Ski seasons start**: how History and Stats group days.
+- **Bookmark note**: whether a bookmark waits for a note or saves without one after a few seconds.
+- **Hold to stop**: how long the stop button is held, on the phone and the watch.
+- **Heart rate zones**: the five zones used by the HR zone field, the Workout screen, each
+  activity's time in zones and Stats. One switch picks how they're set: **Birthday** (percents of
+  220 − age), **% of max** (percents of a max heart rate you set; 50, 60, 70, 80 and 90% to begin
+  with) or **Fixed bpm** (the heart rate each zone starts at).
+
+The watch's own settings (its screens, backlight, map orientation, off-route warning and which
+activities it lists) are on its settings page in the Pebble app.
+
+<table><tr><td align="center" valign="top"><img src="docs/screenshots/phone-settings-general.png" width="200" alt="General"><br><sub>General</sub></td><td align="center" valign="top"><img src="docs/screenshots/phone-settings-zones.png" width="200" alt="Heart rate zones"><br><sub>Heart rate zones</sub></td></tr></table>
 
 ### Heart rate strap
 
@@ -101,30 +108,30 @@ The phone connects to the strap and passes its readings to the watch. If the str
 30 seconds the watch falls back to its wrist sensor. Next to the heart on the watch, a watch icon
 means the reading is from the wrist and a Bluetooth symbol means it is from the strap.
 
+<table><tr><td align="center" valign="top"><img src="docs/screenshots/phone-settings-strap.png" width="200" alt="The strap and the Pebble"><br><sub>The strap and the Pebble</sub></td></tr></table>
+
 ### Activities
 
-**Activities** lists your activities; the switch on each puts it on the watch's start list and the
-Start tab (up to 8). **Add activity** makes a new one. Tap an activity to change its name, base
-(GPS or Workout), color, map, pace or speed, how slow counts as stopped, and its watch screens.
-History groups recordings by activity, so renaming one keeps its history together.
+**Activities** lists your activities; drag to reorder them. **Add activity** makes a new one. Tap an
+activity to change its name, base (GPS, Workout or Ski), color, auto-pause, top speed, phone screens
+and summary. Recordings are saved under the activity's name, and renaming an activity renames its
+recordings when you leave Settings, so its history stays together.
 
-On an activity's page, tap a field to change it; a screen with no fields is skipped.
+**Auto-pause** stops moving time and distance below a speed: a preset for running and cycling or
+for hiking and walking, a speed you type in, or never, the default (ski days stop below a walk, for lift
+lines). **Top speed** drops GPS fixes any faster as
+glitches. A workout's **Enter distance after the workout**, for a treadmill or an indoor bike, asks for
+the distance when it stops; the activity then shows its average pace and speed, and the distance can be
+changed there.
 
-<table><tr><td align="center" valign="top"><img src="docs/screenshots/phone-watch-screens.png" width="200" alt="Choosing the fields on an activity's map screens"><br><sub>Choosing the fields on an activity's map screens</sub></td></tr></table>
+**Phone screens** are the stat screens swiped through on the phone while recording: add, move or
+delete them, and tap a stat to change it. **Summary** is the list of stats an activity of this type
+shows when it's done, in order; an activity whose summary lists speed before pace charts speed.
 
-- A GPS activity with the map on has three map screens and a stats page. How many fields a map
-  screen shows is set by **Map → Fields on the map**: none, a bottom bar of two, or four corners and
-  a top centre.
-- With the map off it has three stats screens of six fields.
-
-Fields include distance, elapsed and moving time, current and average pace (or speed), heart rate (current,
-average, max and zone), elevation, gain and loss, distance to go, ETA, lap time and pace, cadence,
-clock and battery.
+<table><tr><td align="center" valign="top"><img src="docs/screenshots/phone-settings-activities.png" width="200" alt="Activities"><br><sub>Activities</sub></td><td align="center" valign="top"><img src="docs/screenshots/phone-activity-settings.png" width="200" alt="An activity's phone screens and summary"><br><sub>An activity's phone screens and summary</sub></td></tr></table>
 
 ### Map
 
-- **Orientation**: north up or forwards up (also switchable on the watch while paused).
-- **Off-route warning**: the watch vibrates when you are 50 m from the route.
 - **Map tiles**:
   - **OpenStreetMap (online)**: tiles download as you go over mobile data and stay cached for
     areas you've seen.
@@ -132,11 +139,14 @@ clock and battery.
     [Offline maps](#offline-maps).
   - **Custom URL (online)**: any `{z}/{x}/{y}` tile URL.
 
+<table><tr><td align="center" valign="top"><img src="docs/screenshots/phone-settings-map.png" width="200" alt="Map, with the ski trail maps"><br><sub>Map, with the ski trail maps</sub></td></tr></table>
+
 ### Offline maps
 
 Offline maps come from [OpenAndroMaps](https://www.openandromaps.org/), free maps of OpenStreetMap
 data with trails and contour lines. OpenAndroMaps doesn't allow apps to download its files, so you
-fetch them in your browser and then pick them in Get After It. Maps are large; use Wi-Fi.
+fetch them in your browser and then pick them in Get After It. Maps are large; use Wi-Fi. Where the
+offline map doesn't reach, as for an activity somewhere else, the online OpenStreetMap tiles stand in.
 
 1. In **Settings → Map**, set **Map tiles** to **Offline map file**. Settings shows "Pick an offline
    map file first." until a map is imported.
@@ -150,65 +160,123 @@ fetch them in your browser and then pick them in Get After It. Maps are large; u
 
 Only one map is kept: picking another replaces it.
 
+<table><tr><td align="center" valign="top"><img src="docs/screenshots/phone-settings-offline.png" width="200" alt="Map set to an offline file"><br><sub>Map set to an offline file</sub></td></tr></table>
+
 ### Routes
 
-On the **Routes** tab, tap **+** and choose a GPX file; opening or sharing a GPX file with
+On the **Start** tab, pick a GPS activity and tap the Route card: choose a route to follow it,
+**No route** to record just your trail, or **Import GPX** to add one. Opening or sharing a GPX file with
 Get After It from another app also adds it, and History can save a recorded activity as a route.
-Each route's menu renames or deletes it. To follow one, pick a GPS activity on the **Start** tab,
-tap the Route card and choose the route; **No route** records just your trail. See
+Each route's menu in that list renames or deletes it. See
 [Making a route with OsmAnd](#making-a-route-with-osmand) to plan one.
 
 A loop or an out-and-back (a route that ends within 100 m of its start) gets a **Laps** card: **Once**,
 a number of laps, or **Repeat until you stop**. Distance to go and ETA then cover every lap (with
-Repeat they show `--`). The watch buzzes twice at each new lap, and its lap time and pace restart
-there instead of every mile or km. Add the **Route lap**, **Lap to go** and **Lap ETA** fields to an
-activity's watch screens to see them. The finished activity lists its laps.
+Repeat they show `--`). With **Count laps at the start** on, a new lap starts each time you pass the
+route's start; the ⓘ beside it explains how. A Lap press within 30 s of the line counts instead of the
+line, so one crossing makes one lap. Turned off, only Lap starts a lap. The watch buzzes twice at
+each new lap.
 
 <table><tr><td align="center" valign="top"><img src="docs/screenshots/phone-start.png" width="200" alt="Start tab, ready to run a route"><br><sub>Start tab, ready to run a route</sub></td></tr></table>
 
+A workout gets a **Timer** card instead:
+
+- **Round counter**: Lap (**Round done**) ends each round, for as many as you can; set a time cap to count it down.
+- **Round countdown**: a number of rounds, counted down as Lap (**Round done**) ends each; the last one
+  stops the workout.
+- **Fixed intervals**: a number of rounds of work then rest, switched for you.
+- **Round window**: a number of rounds of a set time. Press **Work done** when the round's work is
+  done and rest the remainder; if the time runs out first the whole round counts as work. The score is
+  the total work time.
+
+The phone and watch show the round, the phase and the time left in it, and buzz at each new phase.
+The activity then shows the timer's score and each round's time in place of the laps.
+
+### Backup
+
+Everything is kept in the app's own storage, which uninstalling or clearing the app deletes.
+**Backup** keeps a copy in a folder you pick, such as one a cloud storage app syncs: each activity
+in `activities/` and each route in `routes/` as GPX, and the settings, your activities included, in
+`settings.json`. Turn on **Back up offline maps** to also keep the offline map, its style and the
+ski trail maps in `maps/`; they can be hundreds of MB, so it's off by default. Changes are copied as they happen: a renamed, changed or deleted activity is
+renamed, changed or deleted there too. With **Protect the backup folder** (on by default), nothing
+there is lost: a deleted activity or route, and any file whose content isn't what the app wrote last, such as an
+older backup in a newly picked folder or a copy that failed part way, is moved to
+`archive/<date time>/` before it's replaced or deleted. If the app can't write to the folder, say because it was
+deleted, Backup says so in red; pick the folder again.
+
+To restore, after reinstalling or on a new phone, tap **Restore from a backup** and pick the folder:
+after you confirm, its activities and routes are added and its settings replace the phone's.
+Restoring doesn't start backing up; pick the folder for that too. Backing up to a folder that
+already holds a backup asks first, since it replaces that backup's settings.
+
+<table><tr><td align="center" valign="top"><img src="docs/screenshots/phone-settings-backup.png" width="200" alt="Backup"><br><sub>Backup</sub></td></tr></table>
+
 ## Using it
 
-On the watch:
-
-- The app opens on the list of activities. **Up / Down** choose, **Select** picks.
-- **Hold Select** to start. Before starting, **Back** returns to the list. You can also start from
-  the phone's **Start** tab.
-
-<table><tr><td align="center" valign="top"><img src="docs/screenshots/watch-picker.png" width="200" alt="The watch's activity list"><br><sub>The watch's activity list</sub></td></tr></table>
-
-During an activity:
-
-- **Up / Down** switch screens. On map activities, **Select** switches between the map and the stats page.
-- **Hold Up / Down** zooms the map; **drag** the map to look around and **Back** returns to your position.
-  The map starts locked against touch; **double press Back** to unlock it, and again to relock.
-- **Hold Select** pauses. While paused, **hold Up for 2 seconds** to stop and save, or press **Down** to resume.
-  On map activities, **Select** while paused switches the map between north up and forwards up.
-
-<table><tr><td align="center" valign="top"><img src="docs/screenshots/watch-map.png" width="200" alt="Map screen: the route in magenta, your trail in blue"><br><sub>Map screen: the route in magenta, your trail in blue</sub></td><td align="center" valign="top"><img src="docs/screenshots/watch-stats.png" width="200" alt="Stats page of a map activity"><br><sub>Stats page of a map activity</sub></td><td align="center" valign="top"><img src="docs/screenshots/watch-workout.png" width="200" alt="Workout: heart rate on its zone arc"><br><sub>Workout: heart rate on its zone arc</sub></td></tr></table>
-
-The phone shows the same activity live, with its map and stats; hold the button to stop.
+The **Start** tab starts an activity; the phone then shows it live, with its map and stats. Tap
+**Bookmark** to mark a moment, with a note if you like, and **Lap** to start a new lap; a lap
+started by mistake can be merged back into the one before. Hold the stop button to stop. The lap
+stats (time, distance, pace or speed, the last lap's, and on a route lap to go and lap ETA) restart
+at each lap; the split stats do the same at each mile or km, laps or not. Add either to an activity's
+phone or watch screens. Other stats to add: the time in the heart rate zone you're in, and in zone 2, 3,
+4 or 5 and above; max speed; the climb left on a route whose file has elevations; daylight left until
+sunset; and on a ski day the last run (vertical, time, top and average speed, distance), the longest
+and tallest run, peak altitude, average vertical per run, time on runs and on lifts, and the height
+above the day's lowest point. With a Pebble, the watch can start, pause, bookmark, lap and stop too: see
+[Get After It for Pebble](https://github.com/seandheath/getafterit-pebble).
 
 <table><tr><td align="center" valign="top"><img src="docs/screenshots/phone-recording.png" width="200" alt="Recording a run along a route"><br><sub>Recording a run along a route</sub></td></tr></table>
 
-On the phone, **History** lists your activities. Open one for its map and stats, or use its menu
-to share the GPX, save it as a route, rename or delete it. **Import folder** and **Import files**
+On the phone, **History** lists your activities; **Search** finds them by name, notes or type across
+all time. Open one for its map and stats, or use its menu
+to share the GPX, save it as a route, attach photos or files, rename or delete it. On the activity,
+**Take photo** opens the camera and shows the photo in place of the map, with a button back to the map;
+an attachment's menu sets it there or removes it. Its **Laps** table lists the laps; tap the charts to
+put the cursor somewhere, then start a lap there, or use a lap's menu to merge it into the one before or
+start it at the cursor. **Records** lists the records it set, beating every earlier activity of its type, and
+a hike's **Climbing** its best climb rate over 10 minutes and its heart rate while climbing. A workout's
+**Effort** row rates how hard it felt,
+1 to 10, for its training load. **Import folder** and **Import files**
 read OpenTracks exports or GPX, KML and KMZ files.
 
-<table><tr><td align="center" valign="top"><img src="docs/screenshots/phone-history.png" width="200" alt="History: totals, weekly distance and records"><br><sub>History: totals, weekly distance and records</sub></td><td align="center" valign="top"><img src="docs/screenshots/phone-activity.png" width="200" alt="A finished run: map, elevation, pace and heart rate"><br><sub>A finished run: map, elevation, pace and heart rate</sub></td></tr></table>
+**Stats** adds up one activity type, one kind (GPS, workouts or skiing), a group of types you make
+(**Group**), or everything, by week, month, year (season for skiing, starting July 1 unless set in
+Settings → General), all time or a custom range. Each period is set against the same stretch before it,
+with a bar chart of any of the totals; tap a bar to list its activities. Totals that don't fit the kind
+are left out, as distance for workouts. Below them:
+
+- **Year over year**: the running total of each year (or season), this one in bold.
+- **Records**, all time beside the period's, and **best efforts** over standard distances and climbs;
+  for runs and rides, the **farthest in a time** (1 minute to 2 hours) as a curve. Tap one to open its activity.
+- **Heart rate zones**: the period's time in each zone, using the current zones.
+- **Consistency**: streaks of days and weeks, the longest break, and which weekdays and hours you're out.
+- **Training**: weekly load (heart rate zone minutes, or the effort you rated a workout × its minutes),
+  fitness and fatigue if you turn them on, efficiency on steady easy activities, heart rate drift on an
+  hour or more, and heart rate at a pace band by month. These are rough, personal trends, not verdicts.
+
+<table><tr><td align="center" valign="top"><img src="docs/screenshots/phone-stats.png" width="200" alt="Stats: a month of runs against the month before"><br><sub>Stats: a month of runs against the one before</sub></td><td align="center" valign="top"><img src="docs/screenshots/phone-history.png" width="200" alt="History: totals, weekly distance and records"><br><sub>History: totals, weekly distance and records</sub></td><td align="center" valign="top"><img src="docs/screenshots/phone-activity.png" width="200" alt="A finished run: map, elevation, pace and heart rate"><br><sub>A finished run: map, elevation, pace and heart rate</sub></td></tr></table>
 
 ### Skiing
 
 Ski activities tell runs from lifts by the elevation, so record the whole day and the counts take
 care of themselves; stopping for lunch and starting again is fine, as History shows a day's ski
 recordings as one. The watch shows speed, top speed, runs, vertical and downhill distance; the phone
-lists every run in its own color on the map. Pistes come from OpenSnowMap online, or, for no signal,
-from your resort's runs and lifts exported as GeoJSON (from openskimap.org or an Overpass query) and
-picked under Settings → Map → **Ski trail map**.
+lists every run in its own color on the map, with its average and top speed and heart rate, the
+day's fastest run and average drop, and each lift ride's climb and time. Stats lists a period's ski
+days by area, with each area's vertical and best day: the OpenSkiMap ski area the day was in, once
+OpenSkiMap is downloaded, or else days near each other as an unnamed area. Rename any area from its
+menu. Pistes come from OpenSnowMap online, or, for no signal,
+from trail maps under Settings → Map → **Ski trail maps**. **Download from OpenSkiMap** fetches
+[OpenSkiMap](https://openskimap.org)'s runs and lifts for every ski area in the world, about 1 GB, so
+use Wi-Fi; tapping it again fetches them only once OpenSkiMap has rebuilt them, which it does daily.
+**Add a trail map** takes any GeoJSON of runs and lifts instead, such as an Overpass export, as many
+as you like and of any size. Rename or delete them from each one's menu. Zoomed in, the phone's maps
+print the names of the runs and lifts a trail map has.
 
-New installs start with Ski and Snowboard off the watch; turn **On the watch** on in the activity's
-settings. Otherwise add an activity with the **Ski** base.
+New installs have Ski and Snowboard; any activity with the **Ski** base works the same way.
 
-<table><tr><td align="center" valign="top"><img src="docs/screenshots/phone-ski-activity.png" width="200" alt="A ski day: runs, vertical, speeds and each run on the piste map"><br><sub>A ski day: totals and each run on the piste map</sub></td><td align="center" valign="top"><img src="docs/screenshots/phone-ski-recording.png" width="200" alt="Recording a ski day: on a run, with speed, runs, vertical and the pistes on the map"><br><sub>Recording, on a run</sub></td><td align="center" valign="top"><img src="docs/screenshots/phone-ski-runs.png" width="200" alt="Every run with its drop, distance, time and top speed"><br><sub>Every run with its drop, distance and top speed</sub></td><td align="center" valign="top"><img src="docs/screenshots/phone-ski-history.png" width="200" alt="History shows a ski day's recordings as one"><br><sub>A day's recordings as one ski day</sub></td><td align="center" valign="top"><img src="docs/screenshots/watch-ski.png" width="200" alt="The watch on a ski day: speed, top speed, runs, vertical and downhill distance"><br><sub>The watch on the slopes</sub></td></tr></table>
+<table><tr><td align="center" valign="top"><img src="docs/screenshots/phone-ski-activity.png" width="200" alt="A ski day: runs, vertical, speeds and each run on the piste map"><br><sub>A ski day: totals and each run on the piste map</sub></td><td align="center" valign="top"><img src="docs/screenshots/phone-ski-recording.png" width="200" alt="Recording a ski day: on a run, with speed, runs, vertical and the pistes on the map"><br><sub>Recording, on a run</sub></td><td align="center" valign="top"><img src="docs/screenshots/phone-ski-runs.png" width="200" alt="Every run with its drop, distance, time and top speed"><br><sub>Every run with its drop, distance and top speed</sub></td><td align="center" valign="top"><img src="docs/screenshots/phone-ski-history.png" width="200" alt="History shows a ski day's recordings as one"><br><sub>A day's recordings as one ski day</sub></td></tr></table>
 
 ## Making a route with OsmAnd
 
@@ -229,8 +297,8 @@ start from nothing.
 4. **Save it.** Options → **Save as new track**, enter a name, and tick **Simplified** so other apps
    read it cleanly. Tap **Done**.
 5. **Share it to Get After It.** Menu → **My Places** → **Tracks**, tap the three dots next to your
-   route → **Share**, and pick **Get After It**. The route is added to the **Routes** tab. (Or pick
-   **Files** to save the `.gpx` on the phone, then on the **Routes** tab tap **+** and choose it.)
+   route → **Share**, and pick **Get After It**. The route is added to your routes. (Or pick
+   **Files** to save the `.gpx` on the phone, then on **Start** tap the Route card → **Import GPX**.)
    Don't use **Export**: that makes an OsmAnd backup, not a GPX.
 6. **Follow it.** On the **Start** tab pick **Run Route** or **Hike Route**, tap the Route card and choose the route.
 
@@ -240,13 +308,9 @@ On the watch, pick the same Route activity and hold Select to start.
 
 ### Setting up
 
-Everything builds inside a Nix dev shell (`flake.nix`) that provides the Pebble tool, the
-Android SDK and a JDK. You need:
-
-- x86_64 Linux with [Nix](https://nixos.org/download/) and flakes enabled
-  (`experimental-features = nix-command flakes` in `~/.config/nix/nix.conf`).
-- On Ubuntu 23.10 or later, unprivileged user namespaces allowed, which the Pebble tool's sandbox
-  needs: `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`.
+Everything builds inside a Nix dev shell (`flake.nix`) that provides the Android SDK and a JDK. You
+need x86_64 Linux with [Nix](https://nixos.org/download/) and flakes enabled
+(`experimental-features = nix-command flakes` in `~/.config/nix/nix.conf`).
 
 Then:
 
@@ -256,22 +320,18 @@ cd getafterit
 nix develop      # optional: a shell with every tool; the make targets enter it themselves
 ```
 
-The first `make build` installs the pinned Pebble SDK into your home directory and the Pebble tool
-into `.venv`.
-
 Entering the dev shell turns on `.githooks/pre-commit`, which runs Betterleaks on staged changes and
 blocks a commit that contains a secret.
 
 ### Building and testing
 
 ```sh
-make build       # watch app: build/*.pbw
-make companion   # phone app, debug build: companion/app/build/outputs/apk/debug/*.apk
-make test        # phone app unit tests
-make emu         # watch app in the Pebble emulator (emery)
+make build       # debug build: app/build/outputs/apk/debug/*.apk
+make test        # unit tests, and the shared code compiled for iOS
+make test-device # screen tests, on the attached emulator or phone
 ```
 
-The debug phone app installs alongside a release one (its package name ends in `.debug`).
+The debug app installs alongside a release one (its package name ends in `.debug`).
 
 ### Running on your devices
 
@@ -280,17 +340,11 @@ The debug phone app installs alongside a release one (its package name ends in `
 2. Connect it: plug in USB and accept the "Allow USB debugging?" prompt, or for wireless debugging
    run `nix develop --command adb pair <ip:port>` then `adb connect <ip:port>` with the addresses
    the phone shows. `nix develop --command adb devices` should list it as `device`.
-3. In the Pebble app, turn on the developer connection.
-4. Install:
-
-   ```sh
-   make companion-install   # phone app; set ANDROID_SERIAL if adb lists the phone twice
-   make install             # watch app, through the Pebble app's developer connection
-   ```
+3. Install: `make install`; set `ANDROID_SERIAL` if adb lists the phone twice.
 
 ### Signed release builds
 
-`make companion-release` builds a signed APK from your own key. To make one:
+`make release-apk` builds a signed APK from your own key. To make one:
 
 ```sh
 nix develop --command keytool -genkeypair -keystore release.jks -alias getafterit \
@@ -300,20 +354,13 @@ nix develop --command keytool -genkeypair -keystore release.jks -alias getafteri
 Keep the key and its password safe: a phone only installs an update signed by the same key. Then:
 
 ```sh
-RELEASE_KEYSTORE=$PWD/release.jks RELEASE_KEYSTORE_PASSWORD=<password> make companion-release
+RELEASE_KEYSTORE=$PWD/release.jks RELEASE_KEYSTORE_PASSWORD=<password> make release-apk
 ```
 
-The APK is `companion/app/build/outputs/apk/release/app-release.apk`. Pushing a tag to GitHub
-runs `.github/workflows/release.yml`, which builds both apps and attaches them to a release; it
+The APK is `app/build/outputs/apk/release/app-release.apk`. Pushing a tag to GitHub
+runs `.github/workflows/release.yml`, which builds it and attaches it to a release; it
 needs the repository secrets `RELEASE_KEYSTORE_B64` (the key file, base64) and
 `RELEASE_KEYSTORE_PASSWORD`.
-
-### Pebble appstore
-
-`make publish` uploads the watch app to the Pebble appstore, after a one-time
-`nix develop --command pebble-env pebble login`. Bump `version` in `package.json` first; add release notes with
-`NOTES="..."`. The listing's description, icons and screenshots come from `store/`. They apply only when
-the listing is first created. After that, change them in the Pebble developer dashboard.
 
 ## License
 

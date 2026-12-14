@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- CompanionDeviceManager.associate() throws without it. Not required: only pairing the watch uses it. -->
+    <uses-feature
+        android:name="android.software.companion_device_setup"
+        android:required="false" />
+
+    <!--
+        PebbleKitAndroid2 needs BLUETOOTH_CONNECT on Android 12+; asked for in the Pebble's Settings group.
+        BLUETOOTH_SCAN is not needed: pairing uses the bonded-device fast path (see WatchPairing.kt).
+    -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
+    <!--
+        CompanionDeviceManager background exemptions. Both are normal-level: declaring them is necessary, but they
+        only take effect once the user allows the watch's association. With it the recording service may start in
+        the foreground from the background, when the watch starts a run.
+    -->
+    <uses-permission android:name="android.permission.REQUEST_COMPANION_RUN_IN_BACKGROUND" />
+    <uses-permission android:name="android.permission.REQUEST_COMPANION_START_FOREGROUND_SERVICES_FROM_BACKGROUND" />
+
+    <!-- On Android 11+ PebbleKitAndroid2 finds the Pebble app (coredevices.coreapp ≥ 1.0.7.7) through this action. -->
+    <queries>
+        <intent>
+            <action android:name="io.rebble.pebblekit2.RECEIVE_DATA_FROM_WATCH" />
+        </intent>
+    </queries>
+
+    <application>
+        <!--
+            The Pebble app binds this while the watchapp is open; it stops a few seconds after the last one closes.
+            Exported for the Pebble app to resolve; PebbleKit's app picker allows only the Pebble app's package.
+            Disabled until the Pebble is switched on in Settings (Pebble.settingsSaved).
+        -->
+        <service
+            android:name=".PebbleListenerService"
+            android:enabled="false"
+            android:exported="true"
+            tools:ignore="ExportedService">
+            <intent-filter>
+                <action android:name="io.rebble.pebblekit2.RECEIVE_DATA_FROM_WATCH" />
+            </intent-filter>
+        </service>
+    </application>
+
+</manifest>

@@ -1,0 +1,146 @@
+package org.luckyobserver.getafterit.peripheral
+
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import org.luckyobserver.getafterit.course.LatLon
+import org.luckyobserver.getafterit.course.Progress
+import org.luckyobserver.getafterit.map.Screen
+import org.luckyobserver.getafterit.map.World
+import org.luckyobserver.getafterit.map.worldPixel
+import org.luckyobserver.getafterit.map.worldToScreen
+import org.luckyobserver.getafterit.metrics.HeartRateLog
+import org.luckyobserver.getafterit.metrics.SkiRun
+import org.luckyobserver.getafterit.metrics.SkiState
+import org.luckyobserver.getafterit.recording.Phase
+import org.luckyobserver.getafterit.settings.Settings
+
+/**
+ * What the phone offers a peripheral, such as a watch: the activity being recorded, and the actions a
+ * peripheral can take on it. The phone records on its own; a peripheral shows and controls the recording.
+ */
+interface PeripheralHost {
+    /** The settings, as last saved. */
+    val settings: StateFlow<Settings>
+    /** The run in progress, or null. */
+    val recording: StateFlow<Recording?>
+    /** The run's totals every few seconds; null until the first, and after it stops. */
+    val stats: StateFlow<Stats?>
+    /** The last GPS fix, while the GPS runs. */
+    val fix: StateFlow<Fix?>
+    /** Each chest strap reading, then null once they stop. */
+    val strapBpm: SharedFlow<Int?>
+
+    /** Where the phone last was, for a map before the GPS's first fix; null when it has never had one. */
+    fun lastPlace(): LatLon?
+    /** Keeps the GPS, barometer and strap running between recordings, for a peripheral's map and heart rate. */
+    fun setLive(live: Boolean)
+    /** Picks the activity to record next. */
+    fun pick(activityId: String)
+    /** Starts recording; does nothing during a run. False when the phone may not use location all the time, so can't record. */
+    fun start(): Boolean
+    /** Saves the run in progress, if any; returns once it's saved. */
+    suspend fun stop()
+    fun setPaused(paused: Boolean)
+    fun bookmark(timeMs: Long, note: String)
+    /** Starts a new lap at [timeMs]. */
+    fun lap(timeMs: Long)
+    /** Undoes the last lap, so the one before runs on. */
+    fun deleteLastLap()
+    /** A reading from the peripheral's own heart rate sensor, recorded while the strap has none. */
+    fun heartRate(bpm: Int)
+    /**
+     * Fills [log] into the run being recorded, or the saved run of [activityName] it overlaps, and if the
+     * peripheral [stopped] the run while the phone couldn't hear, stops it there.
+     */
+    suspend fun backfill(activityName: String, log: HeartRateLog, stopped: Boolean)
+    /**
+     * The map around [at], as the phone draws it (tiles, route and trail), turned [headingDeg] from north and moved
+     * [scrollX], [scrollY] screen pixels from [at]; null when no tiles could be had, usually without signal.
+     */
+    suspend fun mapView(at: LatLon, zoom: Int, headingDeg: Double, scrollX: Int, scrollY: Int, width: Int, height: Int): MapView?
+}
+
+/** The run in progress: when it started (wall clock) and whether it's paused. */
+data class Recording(val startedAtMs: Long, val paused: Boolean)
+
+/** A GPS fix, with the elevation recorded for it (else the GPS's), the heading and the place on the route. */
+data class Fix(val at: LatLon, val elevationM: Double?, val headingDeg: Double?, val route: Progress?)
+
+/** The current run's numbers. */
+data class Stats(
+    val movingS: Long,
+    val distM: Long,
+    val paceSKm: Int?,
+    val gainM: Long,
+    val lossM: Long,
+    /** Since the start, pauses included, as History counts a workout's time. */
+    val elapsedS: Long,
+    /** From the strap when it's fresh, else the peripheral's sensor. */
+    val hr: Int?,
+    val avgHr: Int?,
+    val atMs: Long,
+    /** As if skiing: runs so far, their distance and drop, the top speed on them, and what's happening now. */
+    val skiRuns: Int,
+    val downhillM: Long,
+    val descentM: Long,
+    val topMps: Double,
+    val skiState: SkiState,
+    /** The lap under way, from 1, and where it started: [elapsedS], distance and [movingS] by then. */
+    val lap: Int,
+    val lapStartS: Long,
+    val lapStartM: Long,
+    val lapStartMovingS: Long,
+    /** The lap before, once there is one: its time (pauses included), distance and moving time. */
+    val lastLap: LapTotals?,
+    /** The moving time at the start of the split (km or mile, by the units) under way, and the last whole split's. */
+    val splitStartMovingS: Long,
+    val lastSplitS: Long?,
+    /** The workout timer, when one runs. */
+    val timer: TimerStats? = null,
+    /** The time in each heart rate zone, and how long the heart rate has been in the zone it's in now. */
+    val zoneS: List<Long> = emptyList(),
+    val zoneNowS: Long = 0,
+    val maxSpeedMps: Double = 0.0,
+    /** When the sun sets where the activity is, on the solar day under way; null where it doesn't. */
+    val sunsetMs: Long? = null,
+    /** The elevation now, and the lowest and highest so far. */
+    val eleM: Double? = null,
+    val minEleM: Double? = null,
+    val maxEleM: Double? = null,
+    /** As if skiing: the last finished run, the time on runs and on lifts, the longest run and the tallest. */
+    val lastRun: SkiRun? = null,
+    val runS: Long = 0,
+    val liftS: Long = 0,
+    val longestRunM: Double = 0.0,
+    val tallestRunM: Double = 0.0,
+)
+
+/**
+ * A workout timer's round (of [rounds], 0 for no limit), phase, seconds left in the phase (null when nothing ends it),
+ * seconds into the round and the work so far.
+ */
+data class TimerStats(val round: Int, val rounds: Int, val phase: Phase, val leftS: Long?, val roundS: Long, val workS: Long)
+
+/** A finished lap's time, pauses included, its distance and its moving time. */
+data class LapTotals(val s: Long, val m: Long, val movingS: Long)
+
+/** A drawn map: [rgb] pixels (0xRRGGBB), [width] by [height], turned [headingDeg] from north. */
+class MapView(
+    val rgb: IntArray,
+    val width: Int,
+    val height: Int,
+    val headingDeg: Double,
+    private val center: World,
+    private val zoom: Int,
+    private val current: () -> Boolean,
+) {
+    /** Where [at] falls on the image, in pixels from its top left. */
+    fun place(at: LatLon): Screen {
+        val c = worldPixel(at.lat, at.lon, zoom)
+        val s = worldToScreen(c.x - center.x, c.y - center.y, headingDeg)
+        return Screen(s.u + width / 2.0, s.v + height / 2.0)
+    }
+
+    /** The route or the map's tiles changed since it was drawn. */
+    fun stale(): Boolean = !current()
+}

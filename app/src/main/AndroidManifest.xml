@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!--
+        Required by CompanionDeviceManager.associate() per Android's
+        feature gate. Not required: only pairing a strap uses it.
+    -->
+    <uses-feature
+        android:name="android.software.companion_device_setup"
+        android:required="false" />
+
+    <!--
+        BLUETOOTH_CONNECT reads the chest strap on Android 12+; asked for
+        when one is paired. The system's companion picker scans, so
+        BLUETOOTH_SCAN isn't needed. Deliberately NOT requested: storage and
+        QUERY_ALL_PACKAGES.
+    -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
+    <!-- A workout timer buzzes as it moves to a new round or phase. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!-- Map tiles are downloaded (and cached) by MapSession / TileStore. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!--
+        GPS for the watch's map while the watchapp is open, and to record runs.
+        The phone is usually locked then, so background location is needed.
+    -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+
+    <!--
+        RecordingService is a foreground service while a run is recording so
+        the OS doesn't reap us mid-run. FOREGROUND_SERVICE_LOCATION is
+        required on API 34+ to match its foregroundServiceType="location".
+        POST_NOTIFICATIONS (API 33+) makes its notification visible.
+    -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE_LOCATION"
+        android:minSdkVersion="34" />
+    <!-- JobService, while maps or activities import, or a backup or restore copies files. -->
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"
+        android:minSdkVersion="34" />
+
+    <application
+        android:name=".App"
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.GetAfterIt">
+
+        <!-- Compose redraws for these changes itself; recreating the activity would lose the app's state (the tab, an open activity).
+             Portrait only: Start and Recording have no landscape layout. -->
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- "Open with" / share a GPX file to load it as the course. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/gpx+xml" />
+            </intent-filter>
+        </activity>
+
+        <!-- Shares saved runs' GPX files with other apps. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+        <service
+            android:name=".recording.RecordingService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+
+        <service
+            android:name=".JobService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+    </application>
+
+</manifest>

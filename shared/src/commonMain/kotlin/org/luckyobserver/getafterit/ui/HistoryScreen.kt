@@ -1,0 +1,509 @@
+package org.luckyobserver.getafterit.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DateRangePicker
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDateRangePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawscope.Stroke
+import org.jetbrains.compose.resources.painterResource
+import org.luckyobserver.getafterit.resources.Res
+import org.luckyobserver.getafterit.resources.ic_chevron_right
+import org.luckyobserver.getafterit.resources.ic_history
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import org.luckyobserver.getafterit.metrics.Calendar
+import org.luckyobserver.getafterit.metrics.Period
+import org.luckyobserver.getafterit.metrics.Records
+import org.luckyobserver.getafterit.metrics.RunSummary
+import org.luckyobserver.getafterit.settings.Settings
+import org.luckyobserver.getafterit.metrics.totals
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.Month
+import kotlinx.datetime.plus
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
+import org.luckyobserver.getafterit.resources.ic_close
+import org.luckyobserver.getafterit.resources.ic_search
+import androidx.compose.material3.OutlinedTextField
+
+
+/**
+ * The activities in the period or range shown, newest first; All shows every recorded and imported one.
+ * Picking activity types narrows everything on the screen to those types.
+ * [importProblems] lists files the last import couldn't read.
+ */
+@Composable
+fun HistoryScreen(
+    runs: List<RunSummary>,
+    miles: Boolean,
+    /** Activity types' names, colors and kinds. */
+    settings: Settings,
+    importProblems: String?,
+    onImportFolder: () -> Unit,
+    onShareRun: (RunSummary) -> Unit,
+    onAttach: (RunSummary) -> Unit,
+    onSaveAsRoute: (RunSummary) -> Unit,
+    onDelete: (RunSummary) -> Unit,
+    onOpen: (RunSummary) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (runs.isEmpty() && importProblems == null) {
+        EmptyState(
+            Res.drawable.ic_history, "No activities yet",
+            "Each activity is saved here when it stops. Import past ones from OpenTracks (export each track as a file " +
+                "into a folder) or any GPX, KML or KMZ files.",
+            "Import folder", onImportFolder, modifier,
+        )
+        return
+    }
+    val cal = remember(settings.weekStart) { calendar(settings) }
+    var shown by rememberSaveable(stateSaver = SHOWN_SAVER) { mutableStateOf(Shown(Period.WEEK, cal.start(Period.WEEK, cal.today()))) }
+    val types = remember(runs) { runs.map { it.activity }.distinct() }
+    var picked by rememberSaveable { mutableStateOf(emptySet<String>()) }  // none picked: every type
+    val kept = if (picked.isEmpty()) runs else runs.filter { it.activity in picked }
+    var query by rememberSaveable { mutableStateOf("") }
+    val words = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    // A search looks through every activity of the picked types, whatever the period.
+    val listed = if (words.isNotEmpty()) {
+        kept.filter { run -> words.all { w -> listOf(run.title, run.notes, settings.nameOf(run.activity)).any { it.contains(w, ignoreCase = true) } } }
+    } else {
+        shown.span(cal)?.let { (from, until) -> cal.between(kept, from, until) } ?: kept
+    }
+    LazyColumn(modifier) {
+        item {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("Search names and notes") },
+                leadingIcon = { Icon(painterResource(Res.drawable.ic_search), null) },
+                trailingIcon = if (query.isEmpty()) null else {
+                    { IconButton(onClick = { query = "" }) { Icon(painterResource(Res.drawable.ic_close), "Clear the search") } }
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp),
+            )
+        }
+        if (types.size > 1) {
+            item {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 16.dp),
+                ) {
+                    types.forEach { type ->
+                        FilterChip(
+                            selected = type in picked,
+                            onClick = { picked = if (type in picked) picked - type else picked + type },
+                            label = { Text(settings.nameOf(type).ifEmpty { "No type" }) },
+                            leadingIcon = { Box(Modifier.size(10.dp).clip(CircleShape).background(Color(settings.colorOf(type)))) },
+                        )
+                    }
+                }
+            }
+        }
+        if (words.isEmpty()) item { Summary(kept, miles, settings, onOpen, cal, shown) { shown = it } }
+        else item {
+            Text(if (listed.isEmpty()) "Nothing matches." else "${listed.size} found", style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(16.dp))
+        }
+        importProblems?.let {
+            item {
+                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(16.dp))
+            }
+        }
+        items(listed, key = { it.file }) { run ->
+            RunItem(run, miles, settings, onClick = { onOpen(run) }) {
+                OverflowMenu("More for ${run.title}", buildList {
+                    add("Share GPX" to { onShareRun(run) })
+                    add("Attach photo or file" to { onAttach(run) })
+                    if (!settings.isWorkout(run.activity)) add("Save as route" to { onSaveAsRoute(run) })
+                    add("Delete" to { onDelete(run) })
+                })
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RunItem(run: RunSummary, miles: Boolean, settings: Settings, onClick: () -> Unit, trailing: @Composable (() -> Unit)? = null) {
+    ListItem(
+        leadingContent = { Box(Modifier.size(12.dp).clip(CircleShape).background(Color(settings.colorOf(run.activity)))) },
+        headlineContent = {
+            Text(
+                if (settings.isWorkout(run.activity)) {
+                    "${formatDuration(run.elapsedMs / 1000)} · avg HR ${run.avgHr ?: "--"}"
+                } else if (settings.isSki(run.activity)) {
+                    "${run.skiRuns} runs · -${formatElevation(run.descentM.roundToLong(), miles)} · top ${formatSpeedMps(run.topSpeedMps, miles)}"
+                } else {
+                    "${formatDistance(run.distM, miles)} · ${formatDuration(run.movingMs / 1000)} · " +
+                        "+${formatElevation(run.gainM.toLong(), miles)}"
+                },
+            )
+        },
+        overlineContent = {
+            Text(listOf(formatDateTime(run.startMs, full = false), settings.nameOf(run.activity))
+                .filter { it.isNotEmpty() }.joinToString(" · "))
+        },
+        supportingContent = { Text(run.title) },
+        trailingContent = trailing,
+        modifier = Modifier.clickable(onClick = onClick),
+    )
+}
+
+private const val WEEK_LABEL = "MMM d"
+private const val MONTH_LABEL = "MMM"
+private const val MONTH_YEAR_LABEL = "MMMM yyyy"
+private const val RANGE_MONTH_LABEL = "MMM yyyy"
+private const val DAY_MS = 86_400_000L
+private const val RANGE_LABEL = "MMM d, yyyy"
+private const val YEAR_LABEL = "yyyy"
+
+/** What History shows: the [period] beginning [start] or, when [range] (first and last day) is set, that range. */
+private val SHOWN_SAVER = listSaver<Shown, String?>(
+    save = { listOf(it.period.name, it.start.toString(), it.range?.first?.toString(), it.range?.second?.toString()) },
+    restore = { (period, start, from, to) ->
+        Shown(Period.valueOf(period!!), LocalDate.parse(start!!), from?.let { LocalDate.parse(it) to LocalDate.parse(to!!) })
+    },
+)
+
+private data class Shown(val period: Period, val start: LocalDate, val range: Pair<LocalDate, LocalDate>? = null) {
+    /** The first day shown and the day after the last; null for All. */
+    fun span(cal: Calendar): Pair<LocalDate, LocalDate>? = when {
+        range != null -> range.first to range.second.plus(1, DateTimeUnit.DAY)
+        period == Period.ALL -> null
+        else -> start to cal.next(period, start)
+    }
+}
+
+/**
+ * Totals for the period shown and its calendar;
+ * All shows records instead of a calendar. A custom range shows its totals and the weeks, months or mini
+ * months that cover it, or nothing above the list when it's one day.
+ * Tapping a day opens its activity, or lists them when there are several.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Summary(
+    runs: List<RunSummary>,
+    miles: Boolean,
+    settings: Settings,
+    onOpen: (RunSummary) -> Unit,
+    cal: Calendar,
+    shown: Shown,
+    onShown: (Shown) -> Unit,
+) {
+    val (period, start, range) = shown
+    val today = cal.today()
+    val isCurrent = start == cal.start(period, today)
+    val oneDay = range != null && range.first == range.second
+    val current = remember(runs, shown, settings) {
+        totals(when {
+            range != null -> cal.between(runs, range.first, range.second.plus(1, DateTimeUnit.DAY))
+            period == Period.ALL -> runs
+            else -> cal.between(runs, start, cal.next(period, start))
+        }, settings::isWorkout)
+    }
+    val records = remember(runs, settings) { Records(runs, settings::isWorkout, settings::isSki) }
+    val byDay = remember(runs) { runs.groupBy { cal.day(it) } }
+    var dayRuns by remember { mutableStateOf<List<RunSummary>?>(null) }
+    val pick = { day: List<RunSummary> -> if (day.size == 1) onOpen(day.single()) else dayRuns = day }
+    var picking by remember { mutableStateOf(false) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(16.dp)) {
+        // No check icons: five segments with them don't fit a phone's width.
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            HISTORY_PERIODS.forEachIndexed { i, p ->
+                SegmentedButton(
+                    selected = range == null && p == period,
+                    onClick = { onShown(Shown(p, cal.start(p, today))) },
+                    shape = SegmentedButtonDefaults.itemShape(i, HISTORY_PERIODS.size + 1),
+                    icon = {},
+                ) {
+                    Text(p.name.lowercase().replaceFirstChar { it.uppercase() })
+                }
+            }
+            SegmentedButton(
+                selected = range != null,
+                onClick = { picking = true },
+                shape = SegmentedButtonDefaults.itemShape(HISTORY_PERIODS.size, HISTORY_PERIODS.size + 1),
+                icon = {},
+            ) { Text("Custom") }
+        }
+        if (range != null) {
+            Text(
+                if (oneDay) formatDay(range.first, full = true) else "${formatDate(range.first, RANGE_LABEL)} – ${formatDate(range.second, RANGE_LABEL)}",
+                style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().clickable { picking = true }.padding(vertical = 12.dp),
+            )
+        } else if (period != Period.ALL) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { onShown(shown.copy(start = cal.previous(period, start))) }) {
+                    Icon(painterResource(Res.drawable.ic_chevron_right), "Previous ${period.name.lowercase()}", Modifier.rotate(180f))
+                }
+                Text(
+                    periodTitle(period, start),
+                    style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.weight(1f),
+                )
+                IconButton(enabled = !isCurrent, onClick = { onShown(shown.copy(start = cal.next(period, start))) }) {
+                    Icon(painterResource(Res.drawable.ic_chevron_right), "Next ${period.name.lowercase()}")
+                }
+            }
+        }
+        if (oneDay) return@Column
+        Row {
+            Total("Activities", current.count.toString(), Modifier.weight(1f))
+            Total("Time", formatDuration(current.movingMs / 1000), Modifier.weight(1f))
+        }
+        Row {
+            Total("Distance", formatDistance(current.distM, miles), Modifier.weight(1f))
+            Total("Climb", formatElevation(current.gainM.roundToLong(), miles), Modifier.weight(1f))
+        }
+        val days = Days(byDay, settings::colorOf, today, range?.let { it.first..it.second }, pick)
+        when {
+            range != null -> {
+                val (from, to) = range
+                val months = generateSequence(LocalDate(from.year, from.month, 1)) { it.plus(1, DateTimeUnit.MONTH) }.takeWhile { it <= to }.toList()
+                when {
+                    to < from.plus(1, DateTimeUnit.WEEK) -> Weeks(
+                        generateSequence(cal.start(Period.WEEK, from)) { it.plus(1, DateTimeUnit.WEEK) }.takeWhile { it <= to }.toList(),
+                        null, compact = false, days,
+                    )
+                    to < from.plus(1, DateTimeUnit.MONTH) -> months.forEach { month ->
+                        Text(formatDate(month, MONTH_YEAR_LABEL), style = MaterialTheme.typography.labelMedium)
+                        Weeks(weeksOf(month, cal), month.month, compact = false, days)
+                    }
+                    else -> MiniMonths(months, RANGE_MONTH_LABEL, cal, days)
+                }
+            }
+            period == Period.WEEK -> Weeks(listOf(start), null, compact = false, days)
+            period == Period.MONTH -> Weeks(weeksOf(start, cal), start.month, compact = false, days)
+            period == Period.YEAR -> MiniMonths((0L until 12L).map { start.plus(it, DateTimeUnit.MONTH) }, MONTH_LABEL, cal, days)
+        }
+        shown.span(cal)?.let { (from, until) ->
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                cal.between(runs, from, until).map { it.activity }.distinct().forEach { type ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(10.dp).clip(CircleShape).background(Color(settings.colorOf(type))))
+                        Text(settings.nameOf(type).ifEmpty { "No type" }, style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(start = 4.dp))
+                    }
+                }
+            }
+        }
+    }
+    if (picking) {
+        // The picker's dates are midnight UTC in millis.
+        val state = rememberDateRangePickerState(range?.first?.let { it.toEpochDays() * DAY_MS }, range?.second?.let { it.toEpochDays() * DAY_MS })
+        DatePickerDialog(
+            onDismissRequest = { picking = false },
+            confirmButton = {
+                TextButton(enabled = state.selectedStartDateMillis != null, onClick = {
+                    val from = LocalDate.fromEpochDays(state.selectedStartDateMillis!! / DAY_MS)
+                    onShown(shown.copy(range = from to (state.selectedEndDateMillis?.let { LocalDate.fromEpochDays(it / DAY_MS) } ?: from)))
+                    picking = false
+                }) { Text("OK") }
+            },
+            dismissButton = { TextButton(onClick = { picking = false }) { Text("Cancel") } },
+        ) {
+            DateRangePicker(state, Modifier.weight(1f))
+        }
+    }
+    dayRuns?.let { day ->
+        ModalBottomSheet(onDismissRequest = { dayRuns = null }) {
+            Text(formatDay(cal.day(day.first()), full = true), style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 16.dp))
+            day.forEach { run ->
+                RunItem(run, miles, settings, onClick = {
+                    dayRuns = null
+                    onOpen(run)
+                })
+            }
+        }
+    }
+    if (range != null || period != Period.ALL) {
+        HorizontalDivider()
+        return
+    }
+    Text("Records", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp))
+    recordItems(records, miles).forEach { (label, run, value) ->
+        ListItem(
+            overlineContent = { Text(label) },
+            headlineContent = { Text(value) },
+            supportingContent = { Text(formatDateTime(run.startMs, full = false)) },
+            modifier = Modifier.clickable { onOpen(run) },
+        )
+    }
+    HorizontalDivider()
+}
+
+/** Each record there is: what it is, its activity and its value, in words. */
+internal fun recordItems(records: Records, miles: Boolean): List<Triple<String, RunSummary, String>> = listOfNotNull(
+    records.longest?.let { Triple("Longest", it, formatDistance(it.distM, miles)) },
+    records.mostClimb?.let { Triple("Most climb", it, formatElevation(it.gainM.roundToLong(), miles)) },
+    records.longestTime?.let { Triple("Longest time", it, formatDuration(it.movingMs / 1000)) },
+    records.fastest?.let { Triple("Fastest (5 km+)", it, formatPace((it.movingMs / it.distM).roundToInt(), miles)) },
+    records.longestWorkout?.let { Triple("Longest workout", it, formatDuration(it.elapsedMs / 1000)) },
+    records.highestAvgHr?.let { Triple("Highest workout avg HR", it, "${it.avgHr} bpm") },
+    records.topSpeed?.let { Triple("Top speed skiing", it, formatSpeedMps(it.topSpeedMps, miles)) },
+    records.mostVertical?.let { Triple("Most vertical in a ski day", it, "-" + formatElevation(it.descentM.roundToLong(), miles)) },
+    records.mostRuns?.let { Triple("Most runs in a ski day", it, "${it.skiRuns}") },
+    records.longestRun?.let { Triple("Longest ski run", it, formatDistance(it.longestRunM, miles)) },
+    records.tallestRun?.let { Triple("Tallest ski run", it, "-" + formatElevation(it.tallestRunM.roundToLong(), miles)) },
+    records.peakAltitude?.let { Triple("Peak altitude skiing", it, formatElevation(it.maxEleM!!.roundToLong(), miles)) },
+)
+
+/** The week, month, year or season beginning [start], as "Dec 6 – Dec 12", "December 2026", "2026" or "2026–27 season". */
+internal fun periodTitle(period: Period, start: LocalDate) = when (period) {
+    Period.WEEK -> "${formatDate(start, WEEK_LABEL)} – ${formatDate(start.plus(6, DateTimeUnit.DAY), WEEK_LABEL)}"
+    Period.MONTH -> formatDate(start, MONTH_YEAR_LABEL)
+    Period.YEAR, Period.ALL -> formatDate(start, YEAR_LABEL)
+    Period.SEASON -> if (start.month == Month.JANUARY) "${start.year} season" else "${start.year}–${(start.year + 1) % 100} season"
+}
+
+/** History has no ski seasons; Stats shows them for skiing. */
+private val HISTORY_PERIODS = listOf(Period.WEEK, Period.MONTH, Period.YEAR, Period.ALL)
+
+/** The weeks, by their first day, that hold a day of [month]. */
+private fun weeksOf(month: LocalDate, cal: Calendar) =
+    generateSequence(cal.start(Period.WEEK, month)) { it.plus(1, DateTimeUnit.WEEK) }.takeWhile { it < month.plus(1, DateTimeUnit.MONTH) }.toList()
+
+/**
+ * What every day cell needs: each day's activities, their colors, which day is today, the custom range
+ * (days outside it are greyed out) and what tapping does.
+ */
+private class Days(
+    val byDay: Map<LocalDate, List<RunSummary>>,
+    val colorOf: (String) -> Int,
+    val today: LocalDate,
+    val range: ClosedRange<LocalDate>?,
+    val onPick: (List<RunSummary>) -> Unit,
+)
+
+/** Small month calendars, three across, each under its name in [label]. */
+@Composable
+private fun MiniMonths(months: List<LocalDate>, label: String, cal: Calendar, days: Days) {
+    months.chunked(3).forEach { row ->
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            row.forEach { month ->
+                Column(Modifier.weight(1f)) {
+                    Text(formatDate(month, label), style = MaterialTheme.typography.labelSmall)
+                    Weeks(weeksOf(month, cal), month.month, compact = true, days)
+                }
+            }
+            // Keep a short last row's months the same width as the rest.
+            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+        }
+    }
+}
+
+/** A row of days per week in [weeks], under weekday initials unless [compact]; with [month], days outside it stay blank. */
+@Composable
+private fun Weeks(weeks: List<LocalDate>, month: Month?, compact: Boolean, days: Days) {
+    Column {
+        if (!compact) {
+            Row {
+                (0L until 7L).forEach {
+                    Text(formatDate(weeks.first().plus(it, DateTimeUnit.DAY), "EEEEE"),
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                }
+            }
+        }
+        weeks.forEach { week ->
+            Row {
+                (0L until 7L).map { week.plus(it, DateTimeUnit.DAY) }.forEach { d ->
+                    if (month == null || d.month == month) DayCell(d, days, compact, Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+/** One day: a stripe per activity type done that day, stacked top to bottom; an empty day is outlined. */
+@Composable
+private fun DayCell(day: LocalDate, days: Days, compact: Boolean, modifier: Modifier) {
+    val runs = days.byDay[day].orEmpty()
+    val inRange = days.range?.contains(day) ?: true
+    val stripes = runs.map { it.activity }.distinct().map { Color(days.colorOf(it)) }
+    val outline = MaterialTheme.colorScheme.outlineVariant
+    val ring = MaterialTheme.colorScheme.onSurface
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier.aspectRatio(1f).padding(if (compact) 1.dp else 2.dp).alpha(if (inRange) 1f else 0.3f).clip(RoundedCornerShape(3.dp))
+            .clickable(enabled = inRange && runs.isNotEmpty()) { days.onPick(runs) }
+            .drawBehind {
+                if (stripes.isEmpty()) {
+                    drawRect(outline, style = Stroke(1.dp.toPx()))
+                } else {
+                    val h = size.height / stripes.size
+                    stripes.forEachIndexed { i, c -> drawRect(c, Offset(0f, i * h), Size(size.width, h)) }
+                }
+                if (day == days.today) drawRect(ring, style = Stroke(2.dp.toPx()))
+            },
+    ) {
+        if (!compact) {
+            Text(
+                day.day.toString(),
+                style = MaterialTheme.typography.labelMedium.copy(shadow = if (stripes.isEmpty()) null else Shadow(Color.Black, blurRadius = 4f)),
+                color = if (stripes.isEmpty()) MaterialTheme.colorScheme.onSurface else Color.White,
+            )
+        }
+    }
+}
+
+@Composable
+private fun Total(label: String, value: String, modifier: Modifier) {
+    Column(modifier) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"))
+    }
+}

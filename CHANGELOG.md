@@ -1,5 +1,18 @@
 # Changelog
 
+## release-0.3.7 (2026-12-14)
+
+- Workout timer on Start: round counter, round countdown, fixed intervals or round window; rounds saved as laps with a score
+- Laps on the phone and watch, automatic laps at a route's start line, and lap edits during and after an activity
+- Stats tab: totals by week, month, year or all time; records; best efforts per activity type; year over year; consistency; heart rate zones; training load, fitness and fatigue
+- Ski days: ski areas from OpenSkiMap, trail map downloads, run and lift names on maps, each run's speed and heart rate, lift rides
+- More live stats: time in zone, max speed, climb to go, daylight left, and the ski day's last run and bests
+- Workouts can take a distance afterwards; History searches names and notes
+- Attach photos and files to an activity, and share an activity as a picture of its map and stats
+- Pace and moving time come from the ground covered: live pace from the last minute of distance, moving time and distance from GPS positions
+- Auto-pause is off by default and set per activity
+- Backup to a folder, with a progress bar
+
 ## release-0.3.5 (2026-12-08)
 
 - Updated release metadata for version 0.3.5

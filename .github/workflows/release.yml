@@ -1,5 +1,4 @@
-# Builds the watchapp and phone app for each release tag and attaches them to a
-# GitHub Release. Only runs on GitHub; the Gitea development repo skips it.
+# Builds the app for each release tag and attaches it to a GitHub Release. Only runs on GitHub; the Gitea development repo skips it.
 # Pushes to main only test and build, to save the Gradle cache: a tag run can read
 # a cache saved on main but not one saved by another tag, and Maven Central
 # rate-limits runners that download everything each time.
@@ -16,16 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      # The Pebble SDK runs in a bubblewrap FHS sandbox, which Ubuntu's
-      # AppArmor blocks by default.
-      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - uses: cachix/install-nix-action@v31
       # Saves the cache on main, only reads it on tags.
       - uses: gradle/actions/setup-gradle@v6
       - run: make test build
       # Signed with the release key from the repository's secrets, so each
       # release installs over the previous one.
-      - name: Build the phone app
+      - name: Build the signed app
         if: startsWith(github.ref, 'refs/tags/')
         env:
           RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
@@ -35,13 +31,11 @@ jobs:
         run: |
           export RELEASE_KEYSTORE="$RUNNER_TEMP/release.jks"
           echo "$RELEASE_KEYSTORE_B64" | base64 -d > "$RELEASE_KEYSTORE"
-          make companion-release
+          make release-apk
       - name: Publish
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp build/*.pbw "get-after-it-$GITHUB_REF_NAME.pbw"
-          cp companion/app/build/outputs/apk/release/app-release.apk "get-after-it-$GITHUB_REF_NAME.apk"
-          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes \
-            "get-after-it-$GITHUB_REF_NAME.pbw" "get-after-it-$GITHUB_REF_NAME.apk"
+          cp app/build/outputs/apk/release/app-release.apk "getafterit-$GITHUB_REF_NAME.apk"
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes "getafterit-$GITHUB_REF_NAME.apk"
