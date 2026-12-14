@@ -16,9 +16,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: cachix/install-nix-action@v31
+      # The dev shell's Nix store, kept in the Actions cache between runs.
+      - uses: DeterminateSystems/magic-nix-cache-action@main
       # Saves the cache on main, only reads it on tags.
       - uses: gradle/actions/setup-gradle@v6
-      - run: make test build
+      # The Kotlin/Native compiler the iOS compiles in make test download, kept per Kotlin and plugin versions.
+      - uses: actions/cache@v5
+        with:
+          path: ~/.konan
+          key: konan-${{ hashFiles('build.gradle.kts') }}
+      - run: make test
+      # A tag builds only the signed app below.
+      - if: "!startsWith(github.ref, 'refs/tags/')"
+        run: make build
       # Signed with the release key from the repository's secrets, so each
       # release installs over the previous one.
       - name: Build the signed app

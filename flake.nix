@@ -16,11 +16,11 @@
           android_sdk.accept_license = true;
         };
       };
-      # compileSdk 36 is required by PebbleKitAndroid2's androidx deps; AGP also
-      # wants the older build-tools present because it can't install into the store.
+      # compileSdk 36 is required by PebbleKitAndroid2's androidx deps; the build-tools are AGP's default,
+      # which it can't install into the store.
       androidSdk = (pkgs.androidenv.composeAndroidPackages {
-        platformVersions = [ "36" "35" "34" ];
-        buildToolsVersions = [ "36.0.0" "35.0.0" "34.0.0" ];
+        platformVersions = [ "36" ];
+        buildToolsVersions = [ "35.0.0" ];
         includeNDK = false;
         includeSystemImages = false;
       }).androidsdk;

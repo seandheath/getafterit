@@ -1,5 +1,9 @@
 # Changelog
 
+## release-0.3.8 (2026-12-14)
+
+- Faster release builds: the Nix store and Kotlin/Native toolchain are cached, the Gradle build cache is on, release tags build only the signed app, and the Android SDK holds only what the build uses
+
 ## release-0.3.7 (2026-12-14)
 
 - Workout timer on Start: round counter, round countdown, fixed intervals or round window; rounds saved as laps with a score
