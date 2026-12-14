@@ -61,6 +61,8 @@ class HistoryStateTest {
         override fun strapName(): String? = null
         override fun pairStrap() {}
         override fun forgetStrap() {}
+        override val releaseTag: String? = null
+        override fun latestReleaseTag() = error("not asked")
     }
 
     @After fun tearDown() {

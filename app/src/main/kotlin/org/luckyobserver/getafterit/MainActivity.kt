@@ -31,7 +31,9 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.io.files.Path
 import org.luckyobserver.getafterit.cdm.CdmManager
 import org.luckyobserver.getafterit.hr.StrapStore
+import org.json.JSONObject
 import org.luckyobserver.getafterit.map.OfflineMap
+import org.luckyobserver.getafterit.map.httpGet
 import org.luckyobserver.getafterit.map.importTrailMap
 import org.luckyobserver.getafterit.metrics.trackText
 import org.luckyobserver.getafterit.ui.App
@@ -298,6 +300,12 @@ class MainActivity : ComponentActivity(), Platform {
     }
 
     override fun forgetStrap() = StrapStore.clear(this)
+
+    override val releaseTag = BuildConfig.VERSION_NAME.takeUnless { BuildConfig.DEBUG }
+
+    override fun latestReleaseTag(): String =
+        JSONObject(httpGet("https://api.github.com/repos/seandheath/getafterit/releases/latest").decodeToString())
+            .getString("tag_name")
 
     companion object {
         private const val TAG = "MainActivity"

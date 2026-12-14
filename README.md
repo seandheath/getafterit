@@ -60,6 +60,9 @@ recording and shows a live map. No account and no cloud: everything stays on you
    apps from that source; allow it, go back and tap **Install**. Later releases install over earlier
    ones and keep your activities and routes.
 
+When a newer release is out, Start shows it, with a link to its `.apk`; turn off **Check GitHub for
+updates** under Settings, General, to stop the check.
+
 For the watch app, see [Get After It for Pebble](https://github.com/seandheath/getafterit-pebble).
 
 ### First run

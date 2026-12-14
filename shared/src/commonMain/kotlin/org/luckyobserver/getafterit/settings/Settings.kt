@@ -253,6 +253,8 @@ data class Settings(
     val clock24h: Boolean = false,
     /** Milliseconds to hold Stop, on the phone and the watch, before an activity stops. */
     val stopHoldMs: Int = 2000,
+    /** Ask GitHub for a newer release when the app opens. */
+    val updateCheck: Boolean = true,
     /** The ISO number of the day weeks start on (1 Monday to 7 Sunday), or null for the phone's. */
     val weekStart: Int? = null,
     /** The month ski seasons start on the first of: July in the north, January in the south. */

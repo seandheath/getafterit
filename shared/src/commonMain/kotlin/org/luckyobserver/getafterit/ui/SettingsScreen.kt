@@ -186,6 +186,7 @@ fun SettingsScreen(
     backup: BackupState,
     strap: StrapState,
     peripherals: List<PeripheralView>,
+    updateStatus: String,
     onChange: (Settings) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -250,7 +251,7 @@ fun SettingsScreen(
             }
             when (val id = page) {
                 null -> Overview(
-                    s, offline, hiddenPistes, deletePistes, backup, strap, peripherals, onEdit = { s = it },
+                    s, offline, hiddenPistes, deletePistes, backup, strap, peripherals, updateStatus, onEdit = { s = it },
                     onOpenActivity = { page = it }, onAdded = { page = it; unsaved = it },
                 )
                 else -> ActivityPage(
@@ -295,7 +296,7 @@ private val BOOKMARK_NOTE_S = listOf(0, 3, 5, 10, 15)
 @Composable
 private fun Overview(
     s: Settings, offline: OfflineMapState, hiddenPistes: Set<String>, deletePistes: (String) -> Unit, backup: BackupState, strap: StrapState, peripherals: List<PeripheralView>,
-    onEdit: (Settings) -> Unit, onOpenActivity: (String) -> Unit, onAdded: (String) -> Unit,
+    updateStatus: String, onEdit: (Settings) -> Unit, onOpenActivity: (String) -> Unit, onAdded: (String) -> Unit,
 ) {
     Group("General") {
         ChoiceRow("Units", listOf("Kilometres", "Miles"), if (s.miles) 1 else 0) { onEdit(s.copy(miles = it == 1)) }
@@ -312,6 +313,7 @@ private fun Overview(
         NumberRow("Hold to stop", "${s.stopHoldMs} ms, on the phone and the watch", s.stopHoldMs, "ms", STOP_HOLD_MS) {
             onEdit(s.copy(stopHoldMs = it))
         }
+        SwitchRow("Check GitHub for updates", updateStatus, s.updateCheck) { onEdit(s.copy(updateCheck = it)) }
     }
 
     HeartRateZones(s, onEdit)

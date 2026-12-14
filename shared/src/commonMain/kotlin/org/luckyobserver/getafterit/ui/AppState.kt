@@ -85,7 +85,20 @@ interface Platform {
     fun strapName(): String?
     fun pairStrap()
     fun forgetStrap()
+    /** This release's tag (release-x.y.z), or null for a debug build, which a release doesn't install over. */
+    val releaseTag: String?
+    /** GitHub's newest release tag; throws when it can't be fetched. */
+    fun latestReleaseTag(): String
 }
+
+/** Whether release tag [tag] is a later version than [than]. */
+fun newerRelease(tag: String, than: String): Boolean {
+    val a = tag.removePrefix("release-").split('.').map { it.toInt() }
+    val b = than.removePrefix("release-").split('.').map { it.toInt() }
+    return a.zip(b).firstOrNull { (x, y) -> x != y }?.let { (x, y) -> x > y } ?: false
+}
+
+fun releaseApkUrl(tag: String) = "https://github.com/seandheath/getafterit/releases/download/$tag/getafterit-$tag.apk"
 
 enum class Tab(val title: String, val icon: DrawableResource) {
     START("Start", Res.drawable.ic_play_circle),
@@ -387,6 +400,13 @@ class AppState(
     var strapName by mutableStateOf(platform.strapName())
         private set
 
+    /** A newer release's tag, when the update check found one. */
+    var update by mutableStateOf<String?>(null)
+        private set
+    /** How the update check stands, for Settings. */
+    var updateStatus by mutableStateOf("")
+        private set
+
     var backupFolder by mutableStateOf<String?>(null)
         private set
     var backupError by mutableStateOf<String?>(null)
@@ -401,6 +421,7 @@ class AppState(
 
     init {
         refreshOffline()
+        checkUpdate()
         // Recordings from before activities were saved by name, or a rename the app was closed during.
         scope.launch { applyRenames() }
         // Writes fail in the background, the recording's too, so their errors are shown as they're recorded.
@@ -438,8 +459,35 @@ class AppState(
     /** Saves settings edited on the Settings screen, backing up the maps when that was just turned on. */
     fun editSettings(saved: Settings) {
         val mapsTurnedOn = saved.backupMaps && !store.get().backupMaps
+        val checkTurned = saved.updateCheck != store.get().updateCheck
         saveSettings(saved)
         if (mapsTurnedOn) backup.saveAllMaps()
+        if (checkTurned) checkUpdate()
+    }
+
+    private fun checkUpdate() {
+        update = null
+        val installed = platform.releaseTag
+        updateStatus = when {
+            installed == null -> "This debug build doesn't check"
+            !store.get().updateCheck -> "Off · $installed installed"
+            else -> "Checking…"
+        }
+        if (installed == null || !store.get().updateCheck) return
+        scope.launch {
+            val latest = try {
+                withContext(Dispatchers.IO) { platform.latestReleaseTag() }
+            } catch (e: Exception) {
+                updateStatus = "Couldn't check: ${e.message}"
+                return@launch
+            }
+            if (newerRelease(latest, installed)) {
+                update = latest
+                updateStatus = "$latest available · $installed installed"
+            } else {
+                updateStatus = "$installed, up to date"
+            }
+        }
     }
 
     fun closeSettings() {

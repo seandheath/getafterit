@@ -1,5 +1,10 @@
 # Changelog
 
+## release-0.3.9 (2026-12-14)
+
+- Check GitHub for updates (Settings, General, on by default): Start shows a newer release with a link to its APK
+- Share image: long stats such as a 20-hour time shrink to fit, and pace keeps its unit
+
 ## release-0.3.8 (2026-12-14)
 
 - Faster release builds: the Nix store and Kotlin/Native toolchain are cached, the Gradle build cache is on, release tags build only the signed app, and the Android SDK holds only what the build uses

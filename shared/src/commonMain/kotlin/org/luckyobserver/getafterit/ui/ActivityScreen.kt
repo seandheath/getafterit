@@ -44,6 +44,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.text.input.KeyboardType
@@ -549,10 +550,12 @@ private fun ShareCard(run: RunSummary, settings: Settings, map: Fitted?, ends: P
             Text(listOf(formatDateTime(run.startMs, full = true), settings.nameOf(run.activity)).filter { it.isNotEmpty() }.joinToString(" · "),
                 fontSize = 12.sp, color = grey)
             Spacer(Modifier.weight(1f))
-            Row {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 for ((label, value) in stats) Column(Modifier.weight(1f)) {
                     Text(label, fontSize = 11.sp, color = grey)
-                    Text(value, fontSize = if (map == null) 44.sp else 20.sp, fontWeight = FontWeight.Medium, color = Color.Black, maxLines = 1)
+                    // Long values, like a 20-hour time, shrink to fit their column.
+                    Text(value, fontWeight = FontWeight.Medium, color = Color.Black, maxLines = 1, softWrap = false,
+                        autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = if (map == null) 44.sp else 20.sp))
                 }
             }
             Spacer(Modifier.weight(1f))

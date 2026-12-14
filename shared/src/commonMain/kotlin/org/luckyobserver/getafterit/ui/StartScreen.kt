@@ -104,6 +104,9 @@ fun StartScreen(
     /** Why backing up to the folder fails, or null when it works or there's none. */
     backupError: String?,
     onBackupProblem: () -> Unit,
+    /** A newer release's tag, and what downloads its APK. */
+    update: String?,
+    onUpdate: (String) -> Unit,
     course: CourseStore.Saved?,
     courseError: String?,
     miles: Boolean,
@@ -151,6 +154,19 @@ fun StartScreen(
                     leadingIconColor = Color.White,
                 ),
                 modifier = Modifier.clip(MaterialTheme.shapes.large).clickable(onClick = onBackupProblem),
+            )
+
+            if (update != null) ListItem(
+                headlineContent = { Text("Update available: $update") },
+                supportingContent = { Text("Download it from GitHub and open it to install") },
+                leadingContent = { Icon(painterResource(Res.drawable.ic_info), null) },
+                colors = ListItemDefaults.colors(
+                    containerColor = Status.WORKING.color,
+                    headlineColor = Color.White,
+                    supportingColor = Color.White,
+                    leadingIconColor = Color.White,
+                ),
+                modifier = Modifier.clip(MaterialTheme.shapes.large).clickable { onUpdate(update) },
             )
 
             var choosing by remember { mutableStateOf(false) }

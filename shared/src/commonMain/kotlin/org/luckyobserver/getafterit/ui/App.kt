@@ -136,6 +136,7 @@ private fun AppContent(state: AppState) {
                 onAnswer = state::answerBackup,
             ),
             peripherals = peripherals,
+            updateStatus = state.updateStatus,
             strap = StrapState(
                 name = state.strapName,
                 onPair = platform::pairStrap,
@@ -279,6 +280,8 @@ private fun AppContent(state: AppState) {
                 gps = gps,
                 backupError = state.backupError,
                 onBackupProblem = { state.showSettings = true },
+                update = state.update,
+                onUpdate = { uris.openUri(releaseApkUrl(it)) },
                 course = state.course,
                 courseError = state.courseError,
                 miles = miles,
