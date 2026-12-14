@@ -108,6 +108,7 @@ private fun AppContent(state: AppState) {
                 pistesDownloading = state.jobs.downloadingTrails,
                 pistesDoneMb = state.jobs.trailDoneMb,
                 pistesTotalMb = state.jobs.trailTotalMb,
+                pistesBuilding = state.jobs.buildingTrails,
                 pistesDownloadResult = state.jobs.trailDownloadResult,
                 openSkiMapKept = state.openSkiMapKept,
                 onDownloadPistes = state.jobs::downloadTrailMaps,

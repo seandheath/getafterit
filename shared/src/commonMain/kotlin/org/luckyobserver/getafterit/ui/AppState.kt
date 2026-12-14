@@ -162,6 +162,9 @@ class Jobs(
         private set
     var trailTotalMb by mutableStateOf(0)
         private set
+    /** True once the files are in and the trail maps are being drawn from them. */
+    var buildingTrails by mutableStateOf(false)
+        private set
     /** How the last OpenSkiMap download went. */
     var trailDownloadResult by mutableStateOf<String?>(null)
         private set
@@ -291,6 +294,7 @@ class Jobs(
     fun downloadTrailMaps() {
         downloadingTrails = true
         trailDoneMb = null
+        buildingTrails = false
         trailDownloadResult = null
         trailJob = launch(DOWNLOAD) {
             try {
@@ -298,9 +302,11 @@ class Jobs(
                     try {
                         val built = platform.openSkiMapBuiltMs()
                         val stale = OPENSKIMAP_FILES.filter { (platform.openSkiMapSavedMs(it.file) ?: 0) < built }
-                        // A trail map deleted since is drawn again from the file kept.
+                        // A trail map deleted since, or older than the file kept (its drawing was cut off), is
+                        // drawn again from the file kept.
                         val toImport = OPENSKIMAP_FILES.filter { f ->
-                            f.trailMap != null && (f in stale || pistes.all().none { it.name == f.trailMap })
+                            val map = pistes.all().firstOrNull { it.name == f.trailMap }
+                            f.trailMap != null && (f in stale || map == null || map.file.lastModifiedMs() < (platform.openSkiMapSavedMs(f.file) ?: 0))
                         }
                         if (stale.isEmpty() && toImport.isEmpty()) return@withContext "The trail maps are OpenSkiMap's latest."
                         trailTotalMb = stale.sumOf { it.aboutMb }
@@ -317,6 +323,7 @@ class Jobs(
                             doneMb += f.aboutMb
                         }
                         trailDoneMb = null  // importing: no measure of how far
+                        buildingTrails = true
                         for (f in toImport) f.trailMap?.let { platform.importOpenSkiMap(f.file, it) }
                         if (stale.isEmpty()) "Trail maps drawn again from the files kept." else "Downloaded."
                     } catch (e: IOException) {

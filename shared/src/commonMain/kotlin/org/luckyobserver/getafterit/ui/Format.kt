@@ -8,7 +8,7 @@ import kotlin.math.roundToLong
 import kotlin.time.Instant
 
 const val METERS_PER_MILE = 1609.344
-private const val FEET_PER_METER = 3.28084
+const val FEET_PER_METER = 3.28084
 
 /** This number with [decimals] places, rounded half up, with no minus sign when it rounds to zero. */
 fun Double.fixed(decimals: Int): String {

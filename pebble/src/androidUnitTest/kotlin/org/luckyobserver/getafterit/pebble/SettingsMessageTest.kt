@@ -32,13 +32,12 @@ class SettingsMessageTest {
     }
 
     @Test fun messageCarriesOnlyWhatThePhoneOwns() {
-        val msg = Settings(miles = false, maxHr = 180, stopHoldMs = 3500).toWatch(LocalDate.parse("2026-12-10"))
+        val msg = Settings(miles = false, maxHr = 180).toWatch(LocalDate.parse("2026-12-10"))
         assertEquals(Value.Int32(0), msg[Keys.SET_MILES])
         assertEquals(Value.Int32(180), msg[Keys.SET_MAX_HR])
         assertEquals(listOf(90, 108, 126, 144, 162), (msg[Keys.SET_ZONES] as Value.Bytes).value.map { it.toInt() and 0xFF })
         assertEquals(Value.UInt16(Protocol.VERSION), msg[Keys.SET_PROTOCOL])
-        assertEquals(Value.Int32(3500), msg[Keys.SET_STOP_HOLD])
-        assertEquals(7, msg.size)
+        assertEquals(6, msg.size)
     }
 
     @Test fun messageBytesCountEachValueWithItsHeader() {

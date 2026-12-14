@@ -30,6 +30,7 @@ class RunRecorder(dir: Path, private val climbStepM: Double) {
     private val current = Path(dir, CURRENT)
     private val laps = Path(dir, LAPS)
     private val bookmarks = Path(dir, BOOKMARKS)
+    private val unused = Path(dir, UNUSED)
     private lateinit var stats: TrackStats
     private var ski = SkiTracker()
     private var lastEle: Double? = null
@@ -81,6 +82,7 @@ class RunRecorder(dir: Path, private val climbStepM: Double) {
         current.delete()
         laps.delete()
         bookmarks.delete()
+        unused.delete()
         reset(stoppedMps)
     }
 
@@ -156,6 +158,7 @@ class RunRecorder(dir: Path, private val climbStepM: Double) {
      */
     fun add(
         timeMs: Long, at: LatLon?, speedMps: Double?, gpsAltM: Double?, gpsVerticalAccuracyM: Float?, baroAltM: Double?, hr: Int?,
+        raw: RawFix? = null,
     ): Double? = synchronized(this) {
         val ele = if (baroAltM == null) gpsAltM else {
             var offset = baroOffset ?: ((lastEle ?: gpsAltM ?: baroAltM) - baroAltM)
@@ -168,7 +171,7 @@ class RunRecorder(dir: Path, private val climbStepM: Double) {
             blendedAtMs = timeMs
             baroAltM + offset
         }
-        val p = TrackPoint(timeMs, at?.lat, at?.lon, speedMps, ele, hr)
+        val p = TrackPoint(timeMs, at?.lat, at?.lon, speedMps, ele, hr, raw)
         current.appendText(format(p) + "\n")
         count(p)
         lastEle = ele ?: lastEle
@@ -206,6 +209,11 @@ class RunRecorder(dir: Path, private val climbStepM: Double) {
         bookmarks.appendText("$timeMs ${note.replace('\n', ' ')}\n")
     }
 
+    /** Keeps [p], a reading the run doesn't use, with why (see [UnusedReading]). */
+    fun unused(p: TrackPoint, reason: String) = synchronized(this) {
+        unused.appendText("$reason,${format(p)}\n")
+    }
+
     /** Saves the run as GPX of [activity] (a GPX `<type>` such as "running") and returns it; null when no point was recorded. */
     fun finish(dir: Path, activity: String, timer: TimerRecord?): Path? = synchronized(this) {
         if (!current.exists()) return@synchronized null
@@ -215,15 +223,18 @@ class RunRecorder(dir: Path, private val climbStepM: Double) {
         val lapTimes = lapTimes()
         val marks = if (!bookmarks.exists()) emptyList() else bookmarks.readLines().filter { it.isNotEmpty() }
             .map { Bookmark(it.substringBefore(' ').toLong(), it.substringAfter(' ')) }.sortedBy { it.timeMs }
+        val unusedReadings = if (!unused.exists()) emptyList() else unused.readLines().filter { it.isNotEmpty() }
+            .map { UnusedReading(parse(it.substringAfter(',')), it.substringBefore(',')) }
         current.delete()
         laps.delete()
         bookmarks.delete()
+        unused.delete()
         if (segments.isEmpty()) return@synchronized null
         val name = fileName(segments.first().first().timeMs)
         SystemFileSystem.createDirectories(dir)
         // A second run started in the same minute gets "-1", then "-2", rather than replacing the first.
         val file = generateSequence(0) { it + 1 }.map { Path(dir, if (it == 0) "$name.gpx" else "$name-$it.gpx") }.first { !it.exists() }
-        file.apply { writeText(toGpx(Track(name, activity, segments, lapTimes, marks, timer = timer))) }
+        file.apply { writeText(toGpx(Track(name, activity, segments, lapTimes, marks, timer = timer, unused = unusedReadings))) }
     }
 
     private fun countHr(hr: Int?) {
@@ -252,6 +263,29 @@ class RunRecorder(dir: Path, private val climbStepM: Double) {
         private const val CURRENT = "run.csv"
         private const val LAPS = "run-laps.txt"
         private const val BOOKMARKS = "run-bookmarks.txt"
+        private const val UNUSED = "run-unused.csv"
+        /** What each field holds, as an XML comment at the top of every GPX written, for anyone reading the file. */
+        private val FIELD_NOTES = """
+            |<!-- Fields, written by Get After It:
+            |  trkpt lat, lon: the GPS position, as read.
+            |  ele: the GPS altitude in m, as read.
+            |  time: when the reading was taken, UTC.
+            |  gpxtpx:hr: heart rate in bpm, as read.
+            |  gpxtpx:speed: the GPS's own speed in m/s, as read.
+            |  gpxtpx:course: the GPS's bearing in degrees from north, as read.
+            |  gai:ele: elevation in m as the app uses it: the barometer, kept to the GPS altitude over 20 minutes.
+            |  gai:speed: speed in m/s as the app uses it: the GPS speed filtered; 0 where the activity's auto-pause
+            |    counted it stopped, 0.01 where it was still but auto-pause is off.
+            |  gai:accuracy: the GPS's horizontal accuracy in m (68% confidence), as read.
+            |  gai:vaccuracy: the GPS's vertical accuracy in m (68% confidence), as read.
+            |  gai:baro: the barometer's altitude in m, as read.
+            |  wpt "Lap N": where and when lap N started. wpt "Bookmark": a moment marked, with its note as desc.
+            |  trk desc: notes. gai:rpe: effort, 1 to 10. gai:distance: a workout's distance entered, in m.
+            |  gai:timer: the workout timer (mode, rounds, work, rest, cap in s), each round's work in ms as its text.
+            |  gai:unused: readings the activity didn't use, each a gai:trkpt with the fields above and why:
+            |    accuracy (too inaccurate), paused, or workout (a workout records no track).
+            |-->
+            |""".trimMargin()
         const val CREATOR = "Get After It"
         /**
          * How long the barometer takes to follow the GPS altitude: long enough to average GPS's wandering
@@ -270,26 +304,31 @@ class RunRecorder(dir: Path, private val climbStepM: Double) {
             Instant.fromEpochMilliseconds(startMs).toLocalDateTime(TimeZone.currentSystemDefault()).format(NAME_FORMAT)
 
         private fun format(p: TrackPoint) =
-            listOf(p.timeMs, p.lat ?: "", p.lon ?: "", p.speedMps ?: "", p.eleM ?: "", p.hr ?: "").joinToString(",")
+            (listOf(p.timeMs, p.lat ?: "", p.lon ?: "", p.speedMps ?: "", p.eleM ?: "", p.hr ?: "") +
+                (p.raw?.fields()?.map { it ?: "" } ?: emptyList())).joinToString(",")
 
         private fun parse(line: String): TrackPoint {
             val f = line.split(',')
             return TrackPoint(
                 f[0].toLong(), f[1].toDoubleOrNull(), f[2].toDoubleOrNull(),
                 f[3].toDoubleOrNull(), f[4].toDoubleOrNull(), f[5].toIntOrNull(),
+                if (f.size > 6) RawFix(f[6].toDoubleOrNull(), f[7].toDoubleOrNull(), f[8].toDoubleOrNull(),
+                    f[9].toDoubleOrNull(), f[10].toDoubleOrNull(), f[11].toDoubleOrNull()) else null,
             )
         }
 
         /**
-         * GPX 1.1, one track segment per stretch between pauses, with heart rate
-         * and speed in Garmin's TrackPointExtension, which Strava and others read.
-         * Speed is 0 while stopped, so reading the file back finds the same moving time; with auto-pause
-         * off a standstill still counts as moving, so it's written as the smallest speed above 0.
+         * GPX 1.1, one track segment per stretch between pauses. The standard fields are the raw readings, heart rate,
+         * speed and course in Garmin's TrackPointExtension, which Strava and others read; gai: fields hold the
+         * elevation and speed derived from them and the readings GPX has no field for (see [readTracks]).
+         * The derived speed is 0 while stopped, so reading the file back finds the same moving time; with
+         * auto-pause off a standstill still counts as moving, so it's written as the smallest speed above 0.
          */
         fun toGpx(track: Track): String = buildString {
             append("""<?xml version="1.0" encoding="UTF-8"?>""").append('\n')
             append("""<gpx version="1.1" creator="$CREATOR" xmlns="http://www.topografix.com/GPX/1/1" """)
             append("""xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v2" xmlns:gai="urn:getafterit">""").append('\n')
+            append(FIELD_NOTES)
             // Each lap where it started: the first point recorded from then on. Points without a
             // position (a workout the phone didn't see) are written without lat and lon.
             val points = track.segments.flatten()
@@ -307,7 +346,27 @@ class RunRecorder(dir: Path, private val climbStepM: Double) {
             append("<trk><name>${escape(track.name)}</name>")
             if (track.notes.isNotEmpty()) append("<desc>${escape(track.notes)}</desc>")
             append("<type>${escape(track.activity)}</type>\n")
-            if (track.rpe != null || track.timer != null || track.distanceM != null) {
+            // A point's raw readings in the standard fields, and with [derived] what was made of them in gai: fields.
+            fun point(tag: String, p: TrackPoint, attrs: String, derived: Boolean) {
+                append("""<$tag${at(p)}$attrs>""")
+                val raw = p.raw
+                raw?.altM?.let { append("<ele>$it</ele>") }
+                append("<time>${Instant.fromEpochMilliseconds(p.timeMs)}</time>")
+                append("<extensions><gpxtpx:TrackPointExtension>")
+                p.hr?.let { append("<gpxtpx:hr>$it</gpxtpx:hr>") }
+                raw?.speedMps?.let { append("<gpxtpx:speed>$it</gpxtpx:speed>") }
+                raw?.bearingDeg?.let { append("<gpxtpx:course>$it</gpxtpx:course>") }
+                append("</gpxtpx:TrackPointExtension>")
+                if (derived) {
+                    p.eleM?.let { append("<gai:ele>${fixed(it, 1)}</gai:ele>") }
+                    append("<gai:speed>${fixed(p.speedMps?.coerceAtLeast(0.01) ?: 0.0, 2)}</gai:speed>")
+                }
+                raw?.accuracyM?.let { append("<gai:accuracy>$it</gai:accuracy>") }
+                raw?.verticalAccuracyM?.let { append("<gai:vaccuracy>$it</gai:vaccuracy>") }
+                raw?.baroAltM?.let { append("<gai:baro>$it</gai:baro>") }
+                append("</extensions></$tag>\n")
+            }
+            if (track.rpe != null || track.timer != null || track.distanceM != null || track.unused.isNotEmpty()) {
                 append("<extensions>")
                 track.rpe?.let { append("<gai:rpe>$it</gai:rpe>") }
                 track.distanceM?.let { append("<gai:distance>$it</gai:distance>") }
@@ -317,20 +376,16 @@ class RunRecorder(dir: Path, private val climbStepM: Double) {
                     t.capS?.let { append(""" cap="$it"""") }
                     append(">${work.joinToString(" ")}</gai:timer>")
                 }
+                if (track.unused.isNotEmpty()) {
+                    append("<gai:unused>\n")
+                    for (u in track.unused) point("gai:trkpt", u.point, """ reason="${u.reason}"""", derived = false)
+                    append("</gai:unused>")
+                }
                 append("</extensions>\n")
             }
             for (points in track.segments) {
                 append("<trkseg>\n")
-                for (p in points) {
-                    append("""<trkpt${at(p)}>""")
-                    p.eleM?.let { append("<ele>${fixed(it, 1)}</ele>") }
-                    append("<time>${Instant.fromEpochMilliseconds(p.timeMs)}</time>")
-                    append("<extensions><gpxtpx:TrackPointExtension>")
-                    p.hr?.let { append("<gpxtpx:hr>$it</gpxtpx:hr>") }
-                    append("<gpxtpx:speed>${fixed(p.speedMps?.coerceAtLeast(0.01) ?: 0.0, 2)}</gpxtpx:speed>")
-                    append("</gpxtpx:TrackPointExtension></extensions>")
-                    append("</trkpt>\n")
-                }
+                for (p in points) point("trkpt", p, "", derived = true)
                 append("</trkseg>\n")
             }
             append("</trk></gpx>\n")

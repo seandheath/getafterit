@@ -27,8 +27,24 @@ data class Track(
     val timer: TimerRecord? = null,
     /** The distance entered after a workout, in m; saved in GPX as gai:distance. */
     val distanceM: Double? = null,
+    /**
+     * Readings taken during the activity that it didn't use, oldest first; saved in GPX in the track's gai:unused
+     * extension, apart from the track points, so other apps leave them out too.
+     */
+    val unused: List<UnusedReading> = emptyList(),
 ) {
     val startMs get() = segments.first().first().timeMs
+}
+
+/** A reading the activity didn't use, and why: [ACCURACY], [PAUSED] or [WORKOUT]. */
+data class UnusedReading(val point: TrackPoint, val reason: String) {
+    companion object {
+        /** A GPS fix too inaccurate to use. */
+        const val ACCURACY = "accuracy"
+        const val PAUSED = "paused"
+        /** A GPS fix during a workout, which records no track. */
+        const val WORKOUT = "workout"
+    }
 }
 
 /** A workout timer as set, and each round's work in ms. */

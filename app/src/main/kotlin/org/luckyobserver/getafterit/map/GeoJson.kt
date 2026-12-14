@@ -9,6 +9,7 @@ import org.luckyobserver.getafterit.metrics.SkiArea
 import org.luckyobserver.getafterit.pisteMap
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
@@ -45,32 +46,45 @@ fun openSkiMapKeptBytes(context: Context): Long =
 /**
  * Downloads OpenSkiMap's [file], keeping it compressed as it comes and reporting the bytes read to [onBytes];
  * it stops with a CancellationException once [active] turns false. It's written aside first, so a cut-off
- * download never replaces the one kept.
+ * download never replaces the one kept, and the next download goes on from where it was cut off.
  */
 fun downloadOpenSkiMap(context: Context, file: String, onBytes: (Long) -> Unit, active: () -> Boolean) {
     val target = kept(context, file)
     val part = File("$target.part")
+    // The ETag of the file the part is of: a part of an older build is started over.
+    val partEtag = File("$part.etag")
     target.parentFile!!.mkdirs()
-    try {
-        // Asked for by name, the compressed bytes are handed over as they are instead of undone.
-        get("$OPENSKIMAP/geojson/$file.geojson", gzip = true).use { input ->
-            part.outputStream().use { out ->
-                val buffer = ByteArray(64 * 1024)
-                var read = 0L
-                while (true) {
-                    if (!active()) throw CancellationException("$file download cancelled")
-                    val n = input.read(buffer)
-                    if (n < 0) break
-                    out.write(buffer, 0, n)
-                    read += n
-                    onBytes(read)
-                }
+    val url = "$OPENSKIMAP/geojson/$file.geojson"
+    val conn = connect(url)
+    // Asked for by name, the compressed bytes are handed over as they are instead of undone.
+    conn.setRequestProperty("Accept-Encoding", "gzip")
+    if (part.exists() && partEtag.exists()) {
+        conn.setRequestProperty("Range", "bytes=${part.length()}-")
+        conn.setRequestProperty("If-Range", partEtag.readText())
+    }
+    val resumed = when (conn.responseCode) {
+        206 -> true
+        200 -> false
+        else -> throw IOException("$url HTTP ${conn.responseCode}")
+    }
+    if (conn.contentEncoding != "gzip") throw IOException("$url came uncompressed")
+    if (!resumed) partEtag.writeText(conn.getHeaderField("ETag") ?: throw IOException("$url came without an ETag"))
+    conn.inputStream.use { input ->
+        FileOutputStream(part, resumed).use { out ->
+            val buffer = ByteArray(64 * 1024)
+            var read = if (resumed) part.length() else 0L
+            while (true) {
+                if (!active()) throw CancellationException("$file download cancelled")
+                val n = input.read(buffer)
+                if (n < 0) break
+                out.write(buffer, 0, n)
+                read += n
+                onBytes(read)
             }
         }
-        if (!part.renameTo(target)) throw IOException("couldn't keep $target")
-    } finally {
-        part.delete()
     }
+    if (!part.renameTo(target)) throw IOException("couldn't keep $target")
+    partEtag.delete()
 }
 
 /** Keeps the runs and lifts of the kept OpenSkiMap [file] as trail map [name]. */
@@ -99,13 +113,17 @@ internal fun skiAreas(input: InputStream): List<SkiArea> = features(input).mapNo
 
 private const val OPENSKIMAP = "https://tiles.openskimap.org"
 private const val OPENSKIMAP_DIR = "openskimap"
+private const val READ_TIMEOUT_MS = 30_000
 
-private fun get(url: String, gzip: Boolean = false): InputStream {
-    val conn = URL(url).openConnection() as HttpURLConnection
-    conn.setRequestProperty("User-Agent", USER_AGENT)
-    if (gzip) conn.setRequestProperty("Accept-Encoding", "gzip")
+private fun connect(url: String) = (URL(url).openConnection() as HttpURLConnection).apply {
+    setRequestProperty("User-Agent", USER_AGENT)
+    // A stalled connection fails, rather than leaving the download waiting for the system to drop it.
+    readTimeout = READ_TIMEOUT_MS
+}
+
+private fun get(url: String): InputStream {
+    val conn = connect(url)
     if (conn.responseCode != 200) throw IOException("$url HTTP ${conn.responseCode}")
-    if (gzip && conn.contentEncoding != "gzip") throw IOException("$url came uncompressed")
     return conn.inputStream
 }
 

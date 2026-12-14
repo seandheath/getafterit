@@ -37,7 +37,7 @@ private fun parse(xml: String, handler: TextHandler) {
 private fun parseTime(text: String): Long = Instant.parse(text.trim()).toEpochMilliseconds()
 
 /** One point as read; [speedMps] is the file's speed, or null when it has none. */
-private class RawPoint(val timeMs: Long, val lat: Double?, val lon: Double?, val speedMps: Double?, val eleM: Double?, val hr: Int?)
+private class RawPoint(val timeMs: Long, val lat: Double?, val lon: Double?, val speedMps: Double?, val eleM: Double?, val hr: Int?, val raw: RawFix? = null)
 
 /**
  * Turns raw points into [TrackPoint]s, whose speed is null when stopped. Files
@@ -52,7 +52,7 @@ private fun withMovement(raw: List<RawPoint>, recorded: Boolean = false): List<T
         if (dt <= 0 || from == null || to == null) null else haversine(from, to) / dt
     }
     val moving = if (recorded && p.speedMps != null) p.speedMps > 0 else speed != null && speed >= PaceFilter.STOPPED_MPS
-    TrackPoint(p.timeMs, p.lat, p.lon, speed?.takeIf { moving }, p.eleM, p.hr)
+    TrackPoint(p.timeMs, p.lat, p.lon, speed?.takeIf { moving }, p.eleM, p.hr, p.raw)
 }
 
 /** Collects element text, which the reader may deliver in pieces, as around an entity. */
@@ -81,7 +81,11 @@ private abstract class TextHandler {
     abstract fun end(name: String, text: String)
 }
 
-/** GPX 1.0/1.1, with heart rate and speed from Garmin's TrackPointExtension. */
+/**
+ * GPX 1.0/1.1, with heart rate, speed and course from Garmin's TrackPointExtension. The standard fields are the
+ * raw readings; Get After It's own files add gai: fields: the elevation and speed it derived, which it reads in
+ * their place, and the raw readings GPX has no field for.
+ */
 private class GpxHandler(private val onTrack: (Track) -> Unit) : TextHandler() {
     private var name = ""
     private var activity = ""
@@ -95,6 +99,14 @@ private class GpxHandler(private val onTrack: (Track) -> Unit) : TextHandler() {
     private var ele: Double? = null
     private var hr: Int? = null
     private var speed: Double? = null
+    private var course: Double? = null
+    private var derivedEle: Double? = null
+    private var derivedSpeed: Double? = null
+    private var accuracy: Double? = null
+    private var verticalAccuracy: Double? = null
+    private var baro: Double? = null
+    private var reason: String? = null
+    private val unused = mutableListOf<UnusedReading>()
     private val laps = mutableListOf<Long>()
     private var wptTime: Long? = null
     private var wptName = ""
@@ -121,6 +133,7 @@ private class GpxHandler(private val onTrack: (Track) -> Unit) : TextHandler() {
                 timer = null
                 distanceM = null
                 segments.clear()
+                unused.clear()
             }
             "timer" -> {
                 fun number(key: String) = attrs[key]?.let { it.toIntOrNull() ?: throw IllegalArgumentException("GPX timer with a bad $key: $it") }
@@ -134,13 +147,23 @@ private class GpxHandler(private val onTrack: (Track) -> Unit) : TextHandler() {
                 lat = attrs["lat"]?.let { it.toDoubleOrNull() ?: throw IllegalArgumentException("GPX point with a bad lat: $it") }
                 lon = attrs["lon"]?.let { it.toDoubleOrNull() ?: throw IllegalArgumentException("GPX point with a bad lon: $it") }
                 if ((lat == null) != (lon == null)) throw IllegalArgumentException("GPX point with only one of lat and lon")
+                reason = attrs["reason"]
                 time = null
                 ele = null
                 hr = null
                 speed = null
+                course = null
+                derivedEle = null
+                derivedSpeed = null
+                accuracy = null
+                verticalAccuracy = null
+                baro = null
             }
         }
     }
+
+    private fun number(name: String, text: String) =
+        text.toDoubleOrNull() ?: throw IllegalArgumentException("GPX point with a bad $name: $text")
 
     override fun end(name: String, text: String) {
         when {
@@ -161,13 +184,27 @@ private class GpxHandler(private val onTrack: (Track) -> Unit) : TextHandler() {
             name == "time" && parent == "trkpt" -> time = parseTime(text)
             name == "ele" && parent == "trkpt" -> ele = text.toDoubleOrNull()
             name == "hr" -> hr = text.toDoubleOrNull()?.toInt()
-            name == "speed" -> speed = text.toDoubleOrNull()
+            // GPX 1.0 has speed and course in the point itself.
+            name == "speed" && parent != "extensions" -> speed = text.toDoubleOrNull()
+            name == "course" && parent != "extensions" -> course = text.toDoubleOrNull()
+            name == "ele" && parent == "extensions" -> derivedEle = number(name, text)
+            name == "speed" && parent == "extensions" -> derivedSpeed = number(name, text)
+            name == "accuracy" -> accuracy = number(name, text)
+            name == "vaccuracy" -> verticalAccuracy = number(name, text)
+            name == "baro" -> baro = number(name, text)
+            name == "trkpt" && parent == "unused" -> unused += UnusedReading(
+                TrackPoint(time ?: throw IllegalArgumentException("GPX unused reading without a time"), lat, lon, null, null, hr,
+                    RawFix(speed, accuracy, course, ele, verticalAccuracy, baro)),
+                reason ?: throw IllegalArgumentException("GPX unused reading without a reason"),
+            )
             name == "trkpt" -> {
                 val t = time ?: throw IllegalArgumentException("GPX track point without a time")
-                points += RawPoint(t, lat, lon, speed, ele, hr)
+                val raw = RawFix(speed, accuracy, course, ele, verticalAccuracy, baro)
+                points += RawPoint(t, lat, lon, derivedSpeed ?: speed, derivedEle ?: ele, hr,
+                    raw.takeUnless { it == RawFix(null, null, null, null, null, null) })
             }
             name == "trkseg" -> if (points.isNotEmpty()) segments += withMovement(points.toList(), recorded)
-            name == "trk" -> if (segments.isNotEmpty()) onTrack(Track(this.name, activity, segments.toList(), laps.sorted(), bookmarks.sortedBy { it.timeMs }, notes, rpe, timer, distanceM))
+            name == "trk" -> if (segments.isNotEmpty()) onTrack(Track(this.name, activity, segments.toList(), laps.sorted(), bookmarks.sortedBy { it.timeMs }, notes, rpe, timer, distanceM, unused.toList()))
         }
     }
 }

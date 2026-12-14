@@ -35,12 +35,16 @@ class JobsTest {
     private val marker = Path(dir, "job")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     private val kept = mutableListOf<Boolean>()
+    private var savedMs = 0L  // when each OpenSkiMap file was downloaded
+    private val imported = mutableListOf<String>()
     private val platform = object : JobPlatform {
-        override fun openSkiMapBuiltMs() = error("not used")
-        override fun openSkiMapSavedMs(file: String) = error("not used")
+        override fun openSkiMapBuiltMs() = 0L
+        override fun openSkiMapSavedMs(file: String) = savedMs
         override fun openSkiMapKeptBytes() = error("not used")
         override fun downloadOpenSkiMap(file: String, onBytes: (Long) -> Unit, active: () -> Boolean) = error("not used")
-        override fun importOpenSkiMap(file: String, name: String) = error("not used")
+        override fun importOpenSkiMap(file: String, name: String) {
+            imported += name
+        }
         override fun skiAreas() = error("not used")
         override fun keepRunning(busy: Boolean) {
             kept += busy
@@ -73,6 +77,25 @@ class JobsTest {
         assertFalse(marker.exists())
         marker.writeText("download")
         assertEquals("The download was cut short. Download again.", jobs().trailDownloadResult)
+    }
+
+    @Test fun aTrailMapOlderThanItsDownloadIsDrawnAgain() = runBlocking {
+        for (name in listOf("OpenSkiMap runs", "OpenSkiMap lifts")) Path(dir, "pistes", "$name.txt").apply {
+            SystemFileSystem.createDirectories(parent!!)
+            writeText("$name\n44.0,-71.0,45.0,-70.0\n\n")
+        }
+        val jobs = jobs()
+        // Downloaded before the trail maps were drawn: they're up to date.
+        savedMs = 0
+        jobs.downloadTrailMaps()
+        withTimeout(10_000) { while (jobs.downloadingTrails) delay(10) }
+        assertEquals("The trail maps are OpenSkiMap's latest.", jobs.trailDownloadResult)
+        assertEquals(emptyList(), imported)
+        // Downloaded after them: drawing them from it was cut off.
+        savedMs = System.currentTimeMillis() + 60_000
+        jobs.downloadTrailMaps()
+        withTimeout(10_000) { while (jobs.downloadingTrails) delay(10) }
+        assertEquals(listOf("OpenSkiMap runs", "OpenSkiMap lifts"), imported)
     }
 
     @Test fun theAppIsKeptRunningWhileAnImportRunsAndItsSummaryIsShown() = runBlocking {

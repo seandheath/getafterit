@@ -17,5 +17,4 @@ fun Settings.toWatch(today: LocalDate = Clock.System.todayIn(TimeZone.currentSys
         (a.name.uppercase().encodeToByteArray() + byteArrayOf(0, a.kind.ordinal.toByte())).toList()
     }.toByteArray()),
     Keys.SET_MODE to Value.Int32(activities.indexOf(current)),
-    Keys.SET_STOP_HOLD to Value.Int32(stopHoldMs),
 )

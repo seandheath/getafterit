@@ -36,12 +36,14 @@ import org.luckyobserver.getafterit.map.viewTiles
 import org.luckyobserver.getafterit.map.worldPixel
 import org.luckyobserver.getafterit.metrics.BaroFilter
 import org.luckyobserver.getafterit.metrics.HeartRateLog
+import org.luckyobserver.getafterit.metrics.LivePace
 import org.luckyobserver.getafterit.metrics.PaceFilter
+import org.luckyobserver.getafterit.metrics.RawFix
+import org.luckyobserver.getafterit.metrics.TrackPoint
+import org.luckyobserver.getafterit.metrics.UnusedReading
 import org.luckyobserver.getafterit.metrics.RunLibrary
 import org.luckyobserver.getafterit.metrics.RunRecorder
 import org.luckyobserver.getafterit.metrics.TimerRecord
-import org.luckyobserver.getafterit.metrics.CLIMB_STEP_M
-import org.luckyobserver.getafterit.metrics.TrackPoint
 import org.luckyobserver.getafterit.metrics.TrackStats
 import org.luckyobserver.getafterit.metrics.topSpeed
 import org.luckyobserver.getafterit.metrics.zoneMs
@@ -159,6 +161,7 @@ class Tracker(
             timerShown = 1 to Phase.WORK
         }
         recorder.start(settings.value.current.autoPauseMps)
+        livePace = newLivePace()
         _recording.value = readRecording()
         startRecording()
         return true
@@ -189,6 +192,7 @@ class Tracker(
         if (!session.active || paused == session.paused) return
         session.setPaused(paused, now())
         if (paused) recorder.pause()
+        livePace = newLivePace()
         _recording.value = readRecording()
     }
 
@@ -275,7 +279,11 @@ class Tracker(
     }
 
     private val baro = BaroFilter()
-    private fun onAltitude(alt: Double) = baro.add(alt)
+    @Volatile private var baroRawM: Double? = null  // the barometer's last altitude, as read
+    private fun onAltitude(alt: Double) {
+        baroRawM = alt
+        baro.add(alt)
+    }
 
     // === GPS ===
 
@@ -285,6 +293,9 @@ class Tracker(
     private val trailPoints = mutableListOf<LatLon>()
     private var trailRun: Long? = null
     private var lap: Int? = null  // of the followed route, during a run
+    /** The live pace of what's being recorded, started afresh at each start, pause and resume. */
+    @Volatile private var livePace = newLivePace()
+    private fun newLivePace() = settings.value.current.let { LivePace(it.stopWindowS * 1000L, it.stopMps, it.stopDistM, it.autoPauseMps) }
     /** Filtered GPS speed (null when stopped) and when it was computed, on [Device.elapsedMs]'s clock. */
     @Volatile private var speed: Pair<Double?, Long> = null to 0L
 
@@ -313,7 +324,13 @@ class Tracker(
             delay(GPS_LOST_MS)
             _gps.value = null
         }
-        if (loc.accuracyM == null || loc.accuracyM > MAX_ACCURACY_M) return
+        // Floats by their own digits, not their binary expansion (2.7f, not 2.700000047683716).
+        val raw = RawFix(loc.speedMps?.toString()?.toDouble(), loc.accuracyM?.toString()?.toDouble(), loc.bearingDeg?.toString()?.toDouble(),
+            loc.altitudeM, loc.verticalAccuracyM?.toString()?.toDouble(), baroRawM)
+        fun keepUnused(reason: String) {
+            if (session.active) recorder.unused(TrackPoint(loc.timeMs, loc.at.lat, loc.at.lon, null, null, currentHr(), raw), reason)
+        }
+        if (loc.accuracyM == null || loc.accuracyM > MAX_ACCURACY_M) return keepUnused(UnusedReading.ACCURACY)
         val here = loc.at
         val atMs = loc.elapsedMs
         val settings = settings.value
@@ -322,9 +339,13 @@ class Tracker(
             if (activity.kind == Kind.SKI) PaceFilter.SKI_MAX_SPEED_MPS else activity.topSpeedMps.toFloat())
         speed = mps to atMs
         // The recorded elevation is the barometer's, which ski runs and climb are counted from.
+        if (session.paused) keepUnused(UnusedReading.PAUSED) else if (activity.kind == Kind.WORKOUT) keepUnused(UnusedReading.WORKOUT)
         val recordedEle = if (!session.active || session.paused || activity.kind == Kind.WORKOUT) null else recorder.add(
-            loc.timeMs, here, mps, loc.altitudeM, loc.verticalAccuracyM, baro.altitudeM, currentHr(),
-        ).also { recordedFixAt = device.elapsedMs() }
+            loc.timeMs, here, mps, loc.altitudeM, loc.verticalAccuracyM, baro.altitudeM, currentHr(), raw,
+        ).also {
+            recordedFixAt = device.elapsedMs()
+            livePace.add(atMs, here, loc.speedMps?.toDouble(), mps)
+        }
         if (loc.bearingDeg != null && loc.speedMps != null && loc.speedMps > MOVING_SPEED_MPS) heading = loc.bearingDeg.toDouble()
         updateTrail(here)
         // The loaded course is followed only when picked on the Start screen; otherwise just the breadcrumb.
@@ -477,27 +498,6 @@ class Tracker(
     }
 
     /**
-     * Moving time over distance across the last [RECENT_PACE_MS] of [points], or null when stopped. Both come from
-     * the totals at each end, as the run's own do, so the paces shown add up to the run's distance.
-     */
-    private fun recentPaceSecPerKm(points: List<TrackPoint>): Int? {
-        val end = points.lastOrNull()?.timeMs ?: return null
-        val totals = TrackStats(CLIMB_STEP_M, settings.value.current.autoPauseMps)
-        var fromM = 0.0
-        var fromMs = 0L
-        for (p in points) {
-            totals.add(p)
-            if (end - p.timeMs >= RECENT_PACE_MS) {
-                fromM = totals.distM
-                fromMs = totals.movingMs
-            }
-        }
-        val m = totals.distM - fromM
-        if (currentPaceSecPerKm() == null || m < RECENT_PACE_MIN_M) return null
-        return ((totals.movingMs - fromMs) / m).roundToInt().coerceAtMost(TrackStats.MAX_PACE_SEC_PER_KM)
-    }
-
-    /**
      * Moves the timer on: each round that began since is a lap where it began. A new round or phase buzzes and is
      * pushed at once, for the watch to show and buzz too.
      */
@@ -522,9 +522,10 @@ class Tracker(
     private fun pushStats() {
         val t = recorder.totals()
         val segments = recorder.segments()
-        // The GPS's own speed can read well under the ground covered on foot, so pace comes from the distance;
-        // a ski run's speed changes too fast for that.
-        val pace = if (settings.value.current.kind == Kind.SKI) currentPaceSecPerKm() else recentPaceSecPerKm(segments.last())
+        // The GPS's own speed can read well under the ground covered on foot, so live pace corrects it by the
+        // distance; a ski run's speed changes too fast for that.
+        val pace = if (settings.value.current.kind == Kind.SKI) currentPaceSecPerKm()
+            else currentPaceSecPerKm()?.let { livePace.paceSecPerKm() }
         val now = now()
         val startedAt = session.startedAt ?: now
         val starts = listOf(RunRecorder.Mark(startedAt, 0.0, 0)) + t.laps
@@ -555,6 +556,7 @@ class Tracker(
     init {
         if (session.active) {
             recorder.resume(settings.value.current.autoPauseMps)
+            livePace = newLivePace()
             // Android stops the app when location is taken back; the run so far is saved rather than resumed.
             if (device.canRecord) startRecording() else scope.launch { stop() }
         }
@@ -587,8 +589,6 @@ class Tracker(
         const val SAMPLE_MS = 5_000L
         const val PACE_STALE_MS = 10_000L
         // As the saved activity's pace chart (see ActivityDetail).
-        const val RECENT_PACE_MS = 60_000L
-        const val RECENT_PACE_MIN_M = 10.0
         /** Without a fix for this long, the GPS is searching again. */
         const val GPS_LOST_MS = 10_000L
         const val MOVING_SPEED_MPS = 0.5f

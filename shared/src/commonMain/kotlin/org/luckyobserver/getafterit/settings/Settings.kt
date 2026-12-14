@@ -7,6 +7,7 @@ import kotlinx.datetime.yearsUntil
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import org.luckyobserver.getafterit.metrics.EffortSet
+import org.luckyobserver.getafterit.metrics.LivePace
 import org.luckyobserver.getafterit.metrics.PaceFilter
 import kotlin.time.Clock
 
@@ -168,6 +169,10 @@ data class Activity(
     val autoPauseMps: Double = PaceFilter.NEVER_STOPPED_MPS,
     /** GPS fixes implying a faster speed are dropped as glitches; unused by ski, which has its own. */
     val topSpeedMps: Double = PaceFilter.MAX_SPEED_MPS.toDouble(),
+    /** Live pace shows stopped after this long under [stopMps] and within [stopDistM] (see [LivePace]). */
+    val stopWindowS: Int = LivePace.STOP_WINDOW_S,
+    val stopMps: Double = LivePace.STOP_MPS,
+    val stopDistM: Double = LivePace.STOP_DIST_M,
     /** What the recording screen shows, a screen at a time, swiped between. */
     val phoneScreens: List<List<PhoneStat>> = defaultPhoneScreens(kind),
     /** What the finished activity's summary shows, in order. */

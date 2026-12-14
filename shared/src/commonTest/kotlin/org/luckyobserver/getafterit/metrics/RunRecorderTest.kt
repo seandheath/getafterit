@@ -5,6 +5,7 @@ import org.luckyobserver.getafterit.course.LatLon
 import org.luckyobserver.getafterit.settings.TimerMode
 import org.luckyobserver.getafterit.settings.WorkoutTimer
 import org.luckyobserver.getafterit.mkdirs
+import org.luckyobserver.getafterit.readText
 import kotlinx.io.files.SystemTemporaryDirectory
 import kotlin.math.sin
 import kotlin.random.Random
@@ -90,18 +91,65 @@ class RunRecorderTest {
         assertEquals(6, read.rpe)
     }
 
-    @Test fun gpxCarriesPositionsElevationTimeAndHeartRate() {
+    @Test fun rawReadingsSurviveTheRecordingFileAndTheGpx() {
+        val raw = RawFix(2.7, 4.0, 181.5, 120.25, 3.0, 118.5)
+        val recorder = RunRecorder(dir, 3.0)
+        recorder.start(PaceFilter.NEVER_STOPPED_MPS)
+        recorder.add(0, LatLon(44.5, -70.25), 2.5, 120.25, 3f, 118.5, 140, raw)
+        recorder.resume(PaceFilter.NEVER_STOPPED_MPS)  // reads the recording file back
+        assertEquals(raw, recorder.segments().single().single().raw)
+        var read: Track? = null
+        readTracks("t.gpx", RunRecorder.toGpx(Track("t", "Run", recorder.segments()))) { read = it }
+        assertEquals(raw, read!!.segments.single().single().raw)
+    }
+
+    @Test fun unusedReadingsAreKeptApartFromTheTrack() {
+        val recorder = RunRecorder(dir, 3.0)
+        recorder.start(PaceFilter.NEVER_STOPPED_MPS)
+        recorder.add(0, LatLon(44.5, -70.25), 2.5, null, null, null, null, RawFix(2.7, 4.0, null, null, null, null))
+        val bad = TrackPoint(1000, 44.6, -70.2, null, null, 130, RawFix(9.0, 80.0, 10.0, 120.0, 40.0, null))
+        recorder.unused(bad, UnusedReading.ACCURACY)
+        val file = recorder.finish(Path(dir, "runs"), "running", null)!!
+        val gpx = file.readText()
+        assertTrue("""<gai:unused>""" in gpx.substringBefore("<trkseg>"), gpx)
+        var read: Track? = null
+        readTracks(file.name, gpx) { read = it }
+        assertEquals(listOf(UnusedReading(bad, UnusedReading.ACCURACY)), read!!.unused)
+        assertEquals(1, read.segments.single().size)
+    }
+
+    @Test fun gpxStandardFieldsAreTheRawReadingsAndGaiFieldsWhatWasDerived() {
         val gpx = RunRecorder.toGpx(Track(
             "2026-11-25 0730", "running",
             listOf(
-                listOf(TrackPoint(0L, 44.5, -70.25, 3.0, 101.26, 142)),
+                listOf(TrackPoint(0L, 44.5, -70.25, 3.0, 101.26, 142, RawFix(2.7, 4.0, 181.5, 99.5, 3.0, 102.25))),
                 listOf(TrackPoint(1000L, 44.6, -70.26, null, null, null)),
             ),
         ))
-        assertTrue("""<trkpt lat="44.5" lon="-70.25"><ele>101.3</ele><time>1970-01-01T00:00:00Z</time>""" in gpx, gpx)
-        assertTrue("<gpxtpx:hr>142</gpxtpx:hr><gpxtpx:speed>3.00</gpxtpx:speed>" in gpx, gpx)
+        assertTrue("""<trkpt lat="44.5" lon="-70.25"><ele>99.5</ele><time>1970-01-01T00:00:00Z</time>""" in gpx, gpx)
+        assertTrue("<gpxtpx:hr>142</gpxtpx:hr><gpxtpx:speed>2.7</gpxtpx:speed><gpxtpx:course>181.5</gpxtpx:course>" in gpx, gpx)
+        assertTrue("<gai:ele>101.3</gai:ele><gai:speed>3.00</gai:speed><gai:accuracy>4.0</gai:accuracy>" +
+            "<gai:vaccuracy>3.0</gai:vaccuracy><gai:baro>102.25</gai:baro>" in gpx, gpx)
         assertTrue("""<trkpt lat="44.6" lon="-70.26"><time>1970-01-01T00:00:01Z</time>""" in gpx, gpx)
         assertEquals(2, Regex("<trkseg>").findAll(gpx).count())
+        assertTrue("gai:baro: the barometer's altitude in m, as read." in gpx.substringBefore("<trk>"), gpx)
+        var read: Track? = null
+        readTracks("t.gpx", gpx) { read = it }
+        val p = read!!.segments.first().single()
+        assertEquals(101.3, p.eleM)
+        assertEquals(3.0, p.speedMps)
+    }
+
+    @Test fun anotherAppsGpxReadsItsStandardFieldsAsTheReadings() {
+        val gpx = """<gpx xmlns:ns3="http://www.garmin.com/xmlschemas/TrackPointExtension/v1"><trk><trkseg><trkpt lat="44.5" lon="-70.25"><ele>99.5</ele><time>1970-01-01T00:00:00Z</time>
+            <extensions><ns3:TrackPointExtension><ns3:speed>2.7</ns3:speed></ns3:TrackPointExtension></extensions></trkpt>
+            </trkseg></trk></gpx>"""
+        var read: Track? = null
+        readTracks("t.gpx", gpx) { read = it }
+        val p = read!!.segments.single().single()
+        assertEquals(99.5, p.eleM)
+        assertEquals(2.7, p.speedMps)
+        assertEquals(RawFix(2.7, null, null, 99.5, null, null), p.raw)
     }
 
     @Test fun numbersAreWrittenAsJavasFormatterWrites() {

@@ -40,7 +40,11 @@ recording and shows a live map. No account and no cloud: everything stays on you
   [OpenAndroMaps](https://www.openandromaps.org/) file, optionally with the Elevate style.
 - **Routes**: load a GPX route; the watch shows distance to go and can warn when
   you're off route. A route that ends where it starts can be followed for laps.
-- **History**: every activity is saved as GPX and can be shared. Import your past
+- **History**: every activity is saved as GPX and can be shared. Its standard fields hold the raw
+  GPS and heart rate readings; `gai:` fields hold the elevation and speed derived from them and the
+  readings GPX has no field for (accuracy, barometer), so a recording can be replayed. Readings the
+  activity didn't use (a fix too inaccurate, or taken while paused) are kept too, in a `gai:unused`
+  block apart from the track, so other apps leave them out. Import your past
   activities from OpenTracks (KMZ/KML/GPX) or any GPX file. Attach photos and files to an activity,
   or take a photo when you finish, and show a photo in place of its map.
 - **Backup** to a folder you pick: activities with their attachments, routes as GPX, and the settings, kept up to date
@@ -89,7 +93,7 @@ Everything is set on the phone in **Settings**; changes reach the watch straight
 - **Units**: kilometres or miles; **Clock**: 12- or 24-hour.
 - **Weeks start on** and **Ski seasons start**: how History and Stats group days.
 - **Bookmark note**: whether a bookmark waits for a note or saves without one after a few seconds.
-- **Hold to stop**: how long the stop button is held, on the phone and the watch.
+- **Hold to stop**: how long the phone's stop button is held; the watch has its own, on its settings page.
 - **Heart rate zones**: the five zones used by the HR zone field, the Workout screen, each
   activity's time in zones and Stats. One switch picks how they're set: **Birthday** (percents of
   220 − age), **% of max** (percents of a max heart rate you set; 50, 60, 70, 80 and 90% to begin
@@ -123,7 +127,9 @@ recordings when you leave Settings, so its history stays together.
 **Auto-pause** stops moving time and distance below a speed: a preset for running and cycling or
 for hiking and walking, a speed you type in, or never, the default (ski days stop below a walk, for lift
 lines). **Top speed** drops GPS fixes any faster as
-glitches. A workout's **Enter distance after the workout**, for a treadmill or an indoor bike, asks for
+glitches. Live pace is the GPS speed, corrected by the distance covered over the last minute; it shows
+`--:--` once you've been **Stopped below** a speed (0.3 m/s) **within** a distance (5 m) **for** a time
+(5 s), all three set per activity. A workout's **Enter distance after the workout**, for a treadmill or an indoor bike, asks for
 the distance when it stops; the activity then shows its average pace and speed, and the distance can be
 changed there.
 
@@ -272,7 +278,8 @@ OpenSkiMap is downloaded, or else days near each other as an unnamed area. Renam
 menu. Pistes come from OpenSnowMap online, or, for no signal,
 from trail maps under Settings → Map → **Ski trail maps**. **Download from OpenSkiMap** fetches
 [OpenSkiMap](https://openskimap.org)'s runs and lifts for every ski area in the world, about 1 GB, so
-use Wi-Fi; tapping it again fetches them only once OpenSkiMap has rebuilt them, which it does daily.
+use Wi-Fi; tapping it again fetches them only once OpenSkiMap has rebuilt them, which it does daily,
+and goes on with a download that was cut off from where it stopped.
 **Add a trail map** takes any GeoJSON of runs and lifts instead, such as an Overpass export, as many
 as you like and of any size. Rename or delete them from each one's menu. Zoomed in, the phone's maps
 print the names of the runs and lifts a trail map has.
@@ -360,10 +367,7 @@ Keep the key and its password safe: a phone only installs an update signed by th
 RELEASE_KEYSTORE=$PWD/release.jks RELEASE_KEYSTORE_PASSWORD=<password> make release-apk
 ```
 
-The APK is `app/build/outputs/apk/release/app-release.apk`. Pushing a tag to GitHub
-runs `.github/workflows/release.yml`, which builds it and attaches it to a release; it
-needs the repository secrets `RELEASE_KEYSTORE_B64` (the key file, base64) and
-`RELEASE_KEYSTORE_PASSWORD`.
+The APK is `app/build/outputs/apk/release/app-release.apk`.
 
 ## License
 

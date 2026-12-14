@@ -19,14 +19,14 @@ android {
         applicationId = "org.luckyobserver.getafterit"
         minSdk = 26
         targetSdk = 35    // runtime behavior, kept on 35
-        // Release builds on GitHub set these so each release installs over the last.
+        // make release sets these so each release installs over the last.
         versionCode = System.getenv("VERSION_CODE")?.toInt() ?: 1
         versionName = System.getenv("VERSION_NAME") ?: "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
-        // The release key comes from the environment (GitHub secrets in CI);
+        // The release key comes from the environment (sops, via make release);
         // without it a release build fails rather than producing an unsigned APK.
         create("release") {
             storeFile = System.getenv("RELEASE_KEYSTORE")?.let(::file)

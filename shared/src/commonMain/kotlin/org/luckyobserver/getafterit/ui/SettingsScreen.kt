@@ -112,6 +112,8 @@ import org.luckyobserver.getafterit.settings.Settings
 import org.luckyobserver.getafterit.settings.TILES_CUSTOM
 import org.luckyobserver.getafterit.settings.TILES_OFFLINE
 import org.luckyobserver.getafterit.settings.TILE_SOURCE_NAMES
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 
 /** An imported file: its name, size and when it was imported. */
@@ -165,6 +167,8 @@ class OfflineMapState(
     /** MB so far, or null while it checks for a new build, of about [pistesTotalMb]. */
     val pistesDoneMb: Long?,
     val pistesTotalMb: Int,
+    /** Downloaded, and drawing the trail maps from the files. */
+    val pistesBuilding: Boolean,
     val pistesDownloadResult: String?,
     /** Bytes the downloaded OpenSkiMap files take, kept for details the trail maps leave out. */
     val openSkiMapKept: Long,
@@ -310,7 +314,7 @@ private fun Overview(
         }
         ChoiceRow("Bookmark note", BOOKMARK_NOTE_S.map { if (it == 0) "Waits for you" else "Adds it without one after $it s" },
             BOOKMARK_NOTE_S.indexOf(s.bookmarkNoteS)) { onEdit(s.copy(bookmarkNoteS = BOOKMARK_NOTE_S[it])) }
-        NumberRow("Hold to stop", "${s.stopHoldMs} ms, on the phone and the watch", s.stopHoldMs, "ms", STOP_HOLD_MS) {
+        NumberRow("Hold to stop", "${s.stopHoldMs} ms", s.stopHoldMs, "ms", STOP_HOLD_MS) {
             onEdit(s.copy(stopHoldMs = it))
         }
         SwitchRow("Check GitHub for updates", updateStatus, s.updateCheck) { onEdit(s.copy(updateCheck = it)) }
@@ -474,6 +478,9 @@ private fun SkiTrailMaps(o: OfflineMapState, hidden: Set<String>, onDelete: (Str
                     "${o.pistesDoneMb} of ${o.pistesTotalMb} MB"
                 }
             },
+            supportingContent = if (o.pistesBuilding) {
+                { Text("Downloaded. Building the trail maps…") }
+            } else null,
             trailingContent = { TextButton(onClick = o.onCancelPistesDownload) { Text("Cancel") } },
         )
     } else {
@@ -645,6 +652,7 @@ private fun ActivityOptions(a: Activity, miles: Boolean, onEdit: (Activity) -> U
     if (a.kind == Kind.GPS) {
         AutoPauseRow(a.autoPauseMps, miles) { onEdit(a.copy(autoPauseMps = it)) }
         TopSpeedRow(a.topSpeedMps, miles) { onEdit(a.copy(topSpeedMps = it)) }
+        StopRows(a, miles, onEdit)
         ChoiceRow("Best efforts", EFFORT_SET_NAMES, a.efforts.ordinal) { onEdit(a.copy(efforts = EffortSet.entries[it])) }
     }
     if (a.kind == Kind.WORKOUT) {
@@ -780,6 +788,29 @@ private fun AutoPauseRow(mps: Double, miles: Boolean, onSet: (Double) -> Unit) {
         }
     }
     if (typing) SpeedDialog("Auto-pause below", mps, PaceFilter.MAX_SPEED_MPS.toDouble(), miles, onDismiss = { typing = false }, onSet = onSet)
+}
+
+/** When live pace shows stopped: under the speed, within the distance, for the time, all at once. */
+@Composable
+private fun StopRows(a: Activity, miles: Boolean, onEdit: (Activity) -> Unit) {
+    var typing by remember { mutableStateOf(false) }
+    ListItem(
+        headlineContent = { Text("Stopped below") },
+        supportingContent = {
+            Column {
+                Text(formatSpeedMps(a.stopMps, miles), color = MaterialTheme.colorScheme.primary)
+                Text("Live pace shows --:-- once the GPS speed stays under this and you move less than the distance below, for the time below")
+            }
+        },
+        modifier = Modifier.clickable { typing = true },
+    )
+    if (typing) SpeedDialog("Stopped below", a.stopMps, PaceFilter.MAX_SPEED_MPS.toDouble(), miles, onDismiss = { typing = false }) {
+        onEdit(a.copy(stopMps = it))
+    }
+    val perM = if (miles) FEET_PER_METER else 1.0
+    NumberRow("Stopped within", formatElevation(a.stopDistM.roundToLong(), miles), (a.stopDistM * perM).roundToInt(),
+        if (miles) "ft" else "m", if (miles) 3..150 else 1..50) { onEdit(a.copy(stopDistM = it / perM)) }
+    NumberRow("Stopped for", "${a.stopWindowS} s", a.stopWindowS, "s", 2..30) { onEdit(a.copy(stopWindowS = it)) }
 }
 
 /** The fastest a GPS fix can imply before it's dropped as a glitch; set in m/s, shown and typed in km/h or mph. */

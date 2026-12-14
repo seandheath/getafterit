@@ -14,8 +14,21 @@ data class TrackPoint(
     val speedMps: Double?,
     val eleM: Double?,
     val hr: Int?,
+    val raw: RawFix? = null,
 ) {
     val position: LatLon? get() = lat?.let { LatLon(it, lon!!) }
+}
+
+/** What the GPS and barometer read for a point before any filtering, kept so a recording can be replayed. */
+data class RawFix(
+    val speedMps: Double?,
+    val accuracyM: Double?,
+    val bearingDeg: Double?,
+    val altM: Double?,
+    val verticalAccuracyM: Double?,
+    val baroAltM: Double?,
+) {
+    fun fields() = listOf(speedMps, accuracyM, bearingDeg, altM, verticalAccuracyM, baroAltM)
 }
 
 // Recorded runs' elevation is barometric (see Tracker).

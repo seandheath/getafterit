@@ -1,5 +1,12 @@
 # Changelog
 
+## release-0.3.11 (2026-12-14)
+
+- Live pace: GPS speed corrected by the last minute's distance; shows --:-- only when really stopped, with the stop speed, distance and time set per activity
+- Recordings keep the raw GPS, barometer and heart rate readings in the GPX's standard fields, with the app's derived elevation and speed in gai: fields, a comment describing each field, and unused readings kept apart from the track
+- OpenSkiMap downloads resume where they were cut off, a stalled download fails instead of hanging, and the trail map build after it is shown; a cut-off build is redone
+- Hold to stop applies to the phone only; the watch has its own on its settings page (needs watch app release-0.4.6)
+
 ## release-0.3.9 (2026-12-14)
 
 - Check GitHub for updates (Settings, General, on by default): Start shows a newer release with a link to its APK

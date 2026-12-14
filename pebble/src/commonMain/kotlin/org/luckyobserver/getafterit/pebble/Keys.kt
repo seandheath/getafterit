@@ -111,5 +111,4 @@ object Keys {
     const val SET_ACTIVITIES: UInt = 145u  // every activity: name, NUL, kind each
     const val SET_MODE:       UInt = 146u  // index of the picked activity among them
     const val SET_PROTOCOL:   UInt = 153u  // uint16, the phone's Protocol version, with its settings
-    const val SET_STOP_HOLD:  UInt = 160u  // ms to hold Up while paused before the run stops
 }
