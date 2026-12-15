@@ -9,6 +9,19 @@ class TrackStatsTest {
     private fun point(s: Int, northM: Double, speed: Double?, ele: Double? = null) =
         TrackPoint(s * 1000L, 44.0 + northM / 111_195.0, -70.0, speed, ele, null)
 
+    // So the phone's moving time counts on each second rather than a step at a time.
+    @Test fun theMovingTimeCountsOnFromTheLastStepWhileMoving() {
+        val t = TrackStats(3.0, PaceFilter.STOPPED_MPS)
+        for (s in 0..10) t.add(point(s, s * 3.0, 3.0))  // a step each 2 s, the last at 10 s
+        assertEquals(11_500, t.movingMsAt(11_500))
+        for (s in 11..60) t.add(point(s, 30.0, 0.0))  // stopped
+        assertEquals(60_000, t.movingMsAt(60_000))  // the stop still looks like moving until a step shows it
+        t.add(point(61, 36.0, 3.0))
+        assertEquals(10_000, t.movingMsAt(70_000))
+        t.newSegment()
+        assertEquals(t.movingMs, t.movingMsAt(80_000))
+    }
+
     @Test fun pointsWithoutPositionAddNoDistance() {
         val t = TrackStats(3.0, PaceFilter.STOPPED_MPS)
         for (s in 0..100) t.add(TrackPoint(s * 1000L, null, null, 3.0, null, 120))

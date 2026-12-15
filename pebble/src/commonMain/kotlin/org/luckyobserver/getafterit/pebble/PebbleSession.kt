@@ -172,7 +172,7 @@ class PebbleSession(
 /** The run's totals for the watch, with pace left out while stopped; heart rate only from the [strapHr], as the watch has its own. */
 private fun metrics(stats: Stats, strapHr: Int?): Message = buildMap {
     stats.paceSKm?.let { put(Keys.PACE_CURRENT, Value.UInt16(it.coerceIn(0, 3600))) }
-    put(Keys.TIME, Value.UInt32(stats.movingS))
+    put(Keys.TIME, Value.UInt32(stats.movingMs / 1000))
     put(Keys.DISTANCE, Value.UInt32(stats.distM))
     put(Keys.GAIN, Value.UInt32(stats.gainM))
     put(Keys.LOSS, Value.UInt32(stats.lossM))
@@ -183,26 +183,26 @@ private fun metrics(stats: Stats, strapHr: Int?): Message = buildMap {
     put(Keys.SKI_TOP, Value.UInt16((stats.topMps * 100).roundToInt()))
     put(Keys.SKI_STATE, Value.UInt8(stats.skiState.ordinal))
     put(Keys.LAP, Value.UInt16(stats.lap))
-    put(Keys.LAP_S, Value.UInt32(stats.elapsedS - stats.lapStartS))
+    put(Keys.LAP_S, Value.UInt32((stats.elapsedMs - stats.lapStartMs) / 1000))
     put(Keys.LAP_START_M, Value.UInt32(stats.lapStartM))
-    put(Keys.LAP_START_MOVING_S, Value.UInt32(stats.lapStartMovingS))
+    put(Keys.LAP_START_MOVING_S, Value.UInt32(stats.lapStartMovingMs / 1000))
     stats.lastLap?.let {
         put(Keys.LAST_LAP_S, Value.UInt32(it.s))
         put(Keys.LAST_LAP_M, Value.UInt32(it.m))
         put(Keys.LAST_LAP_MOVING_S, Value.UInt32(it.movingS))
     }
-    put(Keys.SPLIT_START_MOVING_S, Value.UInt32(stats.splitStartMovingS))
+    put(Keys.SPLIT_START_MOVING_S, Value.UInt32(stats.splitStartMovingMs / 1000))
     stats.lastSplitS?.let { put(Keys.LAST_SPLIT_S, Value.UInt32(it)) }
     stats.timer?.let {
         put(Keys.TIMER_ROUND, Value.UInt16(it.round))
         put(Keys.TIMER_ROUNDS, Value.UInt16(it.rounds))
         put(Keys.TIMER_PHASE, Value.UInt8(it.phase.ordinal))
-        put(Keys.TIMER_LEFT_S, Value.Int32((it.leftS ?: -1).toInt()))
-        put(Keys.TIMER_ROUND_S, Value.UInt32(it.roundS))
-        put(Keys.TIMER_WORK_S, Value.UInt32(it.workS))
+        put(Keys.TIMER_LEFT_S, Value.Int32(it.leftMs?.let { ms -> ((ms + 999) / 1000).toInt() } ?: -1))
+        put(Keys.TIMER_ROUND_S, Value.UInt32(it.roundMs / 1000))
+        put(Keys.TIMER_WORK_S, Value.UInt32(it.workMs / 1000))
     }
-    stats.zoneS.takeIf { it.isNotEmpty() }?.let { zones ->
-        put(Keys.ZONE_NOW_S, Value.UInt32(stats.zoneNowS))
+    stats.zoneMs.takeIf { it.isNotEmpty() }?.map { it / 1000 }?.let { zones ->
+        put(Keys.ZONE_NOW_S, Value.UInt32(stats.zoneNowMs / 1000))
         put(Keys.ZONE_2_UP_S, Value.UInt32(zones.drop(1).sum()))
         put(Keys.ZONE_3_UP_S, Value.UInt32(zones.drop(2).sum()))
         put(Keys.ZONE_4_UP_S, Value.UInt32(zones.drop(3).sum()))

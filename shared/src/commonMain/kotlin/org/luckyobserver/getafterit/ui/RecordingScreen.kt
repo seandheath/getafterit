@@ -153,10 +153,12 @@ fun RecordingScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.navigationBarsPadding().padding(horizontal = 20.dp, vertical = 16.dp),
             ) {
-                stats?.timer?.let { TimerPanel(it, timer?.mode == TimerMode.COUNTDOWN, if (paused) 0 else (nowMs - stats.atMs).coerceAtLeast(0) / 1000) }
+                // The stats come every few seconds; the timers count on each second between them.
+                val live = stats?.at(nowMs)
+                live?.timer?.let { TimerPanel(it, timer?.mode == TimerMode.COUNTDOWN) }
                 val screens = activity.phoneScreens
                 val pager = rememberPagerState { screens.size }
-                fun value(stat: PhoneStat) = statValue(stat, stats, route, routeLaps, miles, nowMs, clock24h)
+                fun value(stat: PhoneStat) = statValue(stat, live, route, routeLaps, miles, nowMs, clock24h)
                 HorizontalPager(pager, verticalAlignment = Alignment.Top) { page ->
                     val (big, a, b, c, d) = screens[page]
                     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -207,9 +209,8 @@ fun RecordingScreen(
 
 /** The round and phase, the time left in it (or into the round, when nothing ends it) and the work so far. */
 @Composable
-private fun TimerPanel(t: TimerStats, countdown: Boolean, sinceS: Long) {
-    // Counted on between the stats, which come every few seconds and at each change of phase.
-    val left = t.leftS?.let { maxOf(0, it - sinceS) }
+private fun TimerPanel(t: TimerStats, countdown: Boolean) {
+    val left = t.leftMs?.let { (it + 999) / 1000 }
     val phase = when (t.phase) {
         Phase.WORK -> "Work"
         Phase.REST -> "Rest"
@@ -224,9 +225,9 @@ private fun TimerPanel(t: TimerStats, countdown: Boolean, sinceS: Long) {
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(
                 when {
-                    t.phase == Phase.DONE -> formatDuration(t.workS)
+                    t.phase == Phase.DONE -> formatDuration(t.workMs / 1000)
                     left != null -> formatDuration(left)
-                    else -> formatDuration(t.roundS + sinceS)
+                    else -> formatDuration(t.roundMs / 1000)
                 },
                 style = MaterialTheme.typography.displayLarge.tabular(), color = color,
             )
@@ -240,7 +241,7 @@ private fun TimerPanel(t: TimerStats, countdown: Boolean, sinceS: Long) {
             )
         }
         if (t.phase != Phase.DONE) {
-            Text("Work so far ${formatDuration(t.workS + if (t.phase == Phase.WORK) sinceS else 0)}", style = MaterialTheme.typography.titleMedium)
+            Text("Work so far ${formatDuration(t.workMs / 1000)}", style = MaterialTheme.typography.titleMedium)
         }
     }
 }
@@ -254,11 +255,11 @@ private fun statValue(
 ): String = when (stat) {
     PhoneStat.EMPTY -> ""
     PhoneStat.CLOCK -> formatClock(nowMs, clock24h)
-    PhoneStat.TIME -> stats?.let { formatDuration(it.elapsedS) }
-    PhoneStat.MOVING_TIME -> stats?.let { formatDuration(it.movingS) }
+    PhoneStat.TIME -> stats?.let { formatDuration(it.elapsedMs / 1000) }
+    PhoneStat.MOVING_TIME -> stats?.let { formatDuration(it.movingMs / 1000) }
     PhoneStat.DISTANCE -> stats?.let { formatDistance(it.distM.toDouble(), miles) }
     PhoneStat.PACE -> formatPace(stats?.paceSKm, miles)
-    PhoneStat.AVG_PACE -> formatPace(stats?.takeIf { it.distM > 0 }?.let { (it.movingS * 1000 / it.distM).toInt() }, miles)
+    PhoneStat.AVG_PACE -> formatPace(stats?.takeIf { it.distM > 0 }?.let { (it.movingMs / it.distM).toInt() }, miles)
     PhoneStat.SPEED -> formatSpeed(stats?.paceSKm, miles)
     PhoneStat.CLIMB -> stats?.let { "+" + formatElevation(it.gainM, miles) }
     PhoneStat.DESCENT -> stats?.let { "-" + formatElevation(it.lossM, miles) }
@@ -266,32 +267,32 @@ private fun statValue(
     PhoneStat.AVG_HR -> stats?.avgHr?.toString()
     PhoneStat.TO_GO -> route?.remainingM?.let { formatDistance(it, miles) }
     PhoneStat.LAP -> stats?.let { s -> s.lap.toString() + (routeLaps?.takeIf { route != null && it > 1 }?.let { " of $it" } ?: "") }
-    PhoneStat.LAP_TIME -> stats?.let { formatDuration(it.elapsedS - it.lapStartS) }
+    PhoneStat.LAP_TIME -> stats?.let { formatDuration((it.elapsedMs - it.lapStartMs) / 1000) }
     PhoneStat.LAP_DISTANCE -> stats?.let { formatDistance((it.distM - it.lapStartM).toDouble(), miles) }
-    PhoneStat.LAP_PACE -> formatPace(stats?.let { lapPace(it.distM - it.lapStartM, it.movingS - it.lapStartMovingS) }, miles)
-    PhoneStat.LAP_SPEED -> formatSpeed(stats?.let { lapPace(it.distM - it.lapStartM, it.movingS - it.lapStartMovingS) }, miles)
+    PhoneStat.LAP_PACE -> formatPace(stats?.let { lapPace(it.distM - it.lapStartM, (it.movingMs - it.lapStartMovingMs) / 1000) }, miles)
+    PhoneStat.LAP_SPEED -> formatSpeed(stats?.let { lapPace(it.distM - it.lapStartM, (it.movingMs - it.lapStartMovingMs) / 1000) }, miles)
     PhoneStat.LAST_LAP_TIME -> stats?.lastLap?.let { formatDuration(it.s) }
     PhoneStat.LAST_LAP_PACE -> formatPace(stats?.lastLap?.let { lapPace(it.m, it.movingS) }, miles)
     PhoneStat.LAST_LAP_SPEED -> formatSpeed(stats?.lastLap?.let { lapPace(it.m, it.movingS) }, miles)
     PhoneStat.LAP_TO_GO -> route?.let { formatDistance(it.lapRemainingM, miles) }
     // When the lap ends at the lap's pace so far.
     PhoneStat.LAP_ETA -> route?.let { r ->
-        stats?.let { lapPace(it.distM - it.lapStartM, it.movingS - it.lapStartMovingS) }
+        stats?.let { lapPace(it.distM - it.lapStartM, (it.movingMs - it.lapStartMovingMs) / 1000) }
             ?.let { formatClock(nowMs + (r.lapRemainingM * it).toLong(), clock24h) }
     }
-    PhoneStat.SPLIT_TIME -> stats?.let { formatDuration(it.movingS - it.splitStartMovingS) }
-    PhoneStat.SPLIT_PACE -> formatPace(stats?.let { lapPace((it.distM % splitM(miles)).toLong(), it.movingS - it.splitStartMovingS) }, miles)
+    PhoneStat.SPLIT_TIME -> stats?.let { formatDuration((it.movingMs - it.splitStartMovingMs) / 1000) }
+    PhoneStat.SPLIT_PACE -> formatPace(stats?.let { lapPace((it.distM % splitM(miles)).toLong(), (it.movingMs - it.splitStartMovingMs) / 1000) }, miles)
     PhoneStat.LAST_SPLIT_TIME -> stats?.lastSplitS?.let { formatDuration(it) }
     PhoneStat.LAST_SPLIT_PACE -> formatPace(stats?.lastSplitS?.let { (it * 1000 / splitM(miles)).toInt() }, miles)
     PhoneStat.RUNS -> stats?.skiRuns?.toString()
     PhoneStat.VERTICAL -> stats?.let { "-" + formatElevation(it.descentM, miles) }
     PhoneStat.TOP_SPEED -> stats?.let { formatSpeedMps(it.topMps, miles) }
     PhoneStat.DOWNHILL -> stats?.let { formatDistance(it.downhillM.toDouble(), miles) }
-    PhoneStat.ZONE_NOW -> stats?.takeIf { it.hr != null && it.zoneS.isNotEmpty() }?.let { formatDuration(it.zoneNowS) }
-    PhoneStat.ZONE_2_UP -> stats?.zoneS?.takeIf { it.isNotEmpty() }?.let { formatDuration(it.drop(1).sum()) }
-    PhoneStat.ZONE_3_UP -> stats?.zoneS?.takeIf { it.isNotEmpty() }?.let { formatDuration(it.drop(2).sum()) }
-    PhoneStat.ZONE_4_UP -> stats?.zoneS?.takeIf { it.isNotEmpty() }?.let { formatDuration(it.drop(3).sum()) }
-    PhoneStat.ZONE_5 -> stats?.zoneS?.takeIf { it.isNotEmpty() }?.let { formatDuration(it.drop(4).sum()) }
+    PhoneStat.ZONE_NOW -> stats?.takeIf { it.hr != null && it.zoneMs.isNotEmpty() }?.let { formatDuration(it.zoneNowMs / 1000) }
+    PhoneStat.ZONE_2_UP -> stats?.zoneMs?.takeIf { it.isNotEmpty() }?.let { formatDuration(it.drop(1).sum() / 1000) }
+    PhoneStat.ZONE_3_UP -> stats?.zoneMs?.takeIf { it.isNotEmpty() }?.let { formatDuration(it.drop(2).sum() / 1000) }
+    PhoneStat.ZONE_4_UP -> stats?.zoneMs?.takeIf { it.isNotEmpty() }?.let { formatDuration(it.drop(3).sum() / 1000) }
+    PhoneStat.ZONE_5 -> stats?.zoneMs?.takeIf { it.isNotEmpty() }?.let { formatDuration(it.drop(4).sum() / 1000) }
     PhoneStat.MAX_SPEED -> stats?.let { formatSpeedMps(it.maxSpeedMps, miles) }
     PhoneStat.CLIMB_TO_GO -> route?.climbRemainingM?.let { "+" + formatElevation(it.roundToLong(), miles) }
     // Counted down to the sunset; nothing once it's down.

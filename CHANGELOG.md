@@ -1,5 +1,9 @@
 # Changelog
 
+## release-0.3.12 (2026-12-15)
+
+- The recording screen's timers (time, moving time, lap, split, heart rate zones and the workout timer) count up one second at a time, and stop at once on Pause.
+
 ## release-0.3.11 (2026-12-14)
 
 - Live pace: GPS speed corrected by the last minute's distance; shows --:-- only when really stopped, with the stop speed, distance and time set per activity

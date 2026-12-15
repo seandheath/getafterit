@@ -74,6 +74,9 @@ class RunRecorder(dir: Path, private val climbStepM: Double) {
         )
     }
 
+    /** The moving time at [nowMs], and whether it is counting on (see [TrackStats.movingMsAt]). */
+    fun movingAt(nowMs: Long): Pair<Long, Boolean> = synchronized(this) { stats.movingMsAt(nowMs) to stats.moving }
+
     /** The run so far, split at pauses. */
     fun segments(): List<List<TrackPoint>> = synchronized(this) { points.map { it.toList() } }
 

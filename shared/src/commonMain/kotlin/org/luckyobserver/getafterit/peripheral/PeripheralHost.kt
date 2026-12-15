@@ -66,15 +66,15 @@ data class Recording(val startedAtMs: Long, val paused: Boolean)
 /** A GPS fix, with the elevation recorded for it (else the GPS's), the heading and the place on the route. */
 data class Fix(val at: LatLon, val elevationM: Double?, val headingDeg: Double?, val route: Progress?)
 
-/** The current run's numbers. */
+/** The current run's numbers at [atMs]; the times are in ms so [at] can count them on exactly. */
 data class Stats(
-    val movingS: Long,
+    val movingMs: Long,
     val distM: Long,
     val paceSKm: Int?,
     val gainM: Long,
     val lossM: Long,
     /** Since the start, pauses included, as History counts a workout's time. */
-    val elapsedS: Long,
+    val elapsedMs: Long,
     /** From the strap when it's fresh, else the peripheral's sensor. */
     val hr: Int?,
     val avgHr: Int?,
@@ -85,21 +85,21 @@ data class Stats(
     val descentM: Long,
     val topMps: Double,
     val skiState: SkiState,
-    /** The lap under way, from 1, and where it started: [elapsedS], distance and [movingS] by then. */
+    /** The lap under way, from 1, and where it started: [elapsedMs], distance and [movingMs] by then. */
     val lap: Int,
-    val lapStartS: Long,
+    val lapStartMs: Long,
     val lapStartM: Long,
-    val lapStartMovingS: Long,
+    val lapStartMovingMs: Long,
     /** The lap before, once there is one: its time (pauses included), distance and moving time. */
     val lastLap: LapTotals?,
     /** The moving time at the start of the split (km or mile, by the units) under way, and the last whole split's. */
-    val splitStartMovingS: Long,
+    val splitStartMovingMs: Long,
     val lastSplitS: Long?,
     /** The workout timer, when one runs. */
     val timer: TimerStats? = null,
     /** The time in each heart rate zone, and how long the heart rate has been in the zone it's in now. */
-    val zoneS: List<Long> = emptyList(),
-    val zoneNowS: Long = 0,
+    val zoneMs: List<Long> = emptyList(),
+    val zoneNowMs: Long = 0,
     val maxSpeedMps: Double = 0.0,
     /** When the sun sets where the activity is, on the solar day under way; null where it doesn't. */
     val sunsetMs: Long? = null,
@@ -113,13 +113,37 @@ data class Stats(
     val liftS: Long = 0,
     val longestRunM: Double = 0.0,
     val tallestRunM: Double = 0.0,
-)
+    /** What counts on after [atMs]: moving time while [moving], and the time in zone [zone] while it's set. */
+    val moving: Boolean = false,
+    val zone: Int? = null,
+    val paused: Boolean = false,
+) {
+    /** These numbers at [nowMs], the times counted on from [atMs]; elapsed time counts through pauses. */
+    fun at(nowMs: Long): Stats {
+        val since = nowMs - atMs
+        val movingSince = if (moving) since else 0
+        return copy(
+            atMs = nowMs,
+            elapsedMs = elapsedMs + since,
+            movingMs = movingMs + movingSince,
+            zoneMs = zoneMs.mapIndexed { i, ms -> if (i == zone) ms + since else ms },
+            zoneNowMs = zoneNowMs + if (zone != null) since else 0,
+            timer = if (paused) timer else timer?.let { t ->
+                t.copy(
+                    leftMs = t.leftMs?.let { maxOf(0, it - since) },
+                    roundMs = t.roundMs + since,
+                    workMs = t.workMs + if (t.phase == Phase.WORK) since else 0,
+                )
+            },
+        )
+    }
+}
 
 /**
- * A workout timer's round (of [rounds], 0 for no limit), phase, seconds left in the phase (null when nothing ends it),
- * seconds into the round and the work so far.
+ * A workout timer's round (of [rounds], 0 for no limit), phase, ms left in the phase (null when nothing ends it),
+ * ms into the round and the work so far.
  */
-data class TimerStats(val round: Int, val rounds: Int, val phase: Phase, val leftS: Long?, val roundS: Long, val workS: Long)
+data class TimerStats(val round: Int, val rounds: Int, val phase: Phase, val leftMs: Long?, val roundMs: Long, val workMs: Long)
 
 /** A finished lap's time, pauses included, its distance and its moving time. */
 data class LapTotals(val s: Long, val m: Long, val movingS: Long)

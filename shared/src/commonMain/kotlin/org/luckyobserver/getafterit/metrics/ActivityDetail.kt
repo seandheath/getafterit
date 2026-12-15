@@ -63,8 +63,7 @@ fun zoneMs(segments: List<List<TrackPoint>>, zoneStarts: List<Int>): List<Long> 
     for (segment in segments) {
         segment.zipWithNext { prev, p ->
             val dt = p.timeMs - prev.timeMs
-            // Below zone 1 counts as zone 1, as on the watch.
-            if (p.hr != null && dt <= ZONE_GAP_MS) ms[(zoneStarts.count { p.hr >= it } - 1).coerceAtLeast(0)] += dt
+            if (p.hr != null && dt <= ZONE_GAP_MS) ms[zoneOf(p.hr, zoneStarts)] += dt
         }
     }
     return ms.toList()
@@ -76,9 +75,12 @@ fun hrBetween(points: List<TrackPoint>, fromMs: Long, toMs: Long): Pair<Int, Int
     return if (hrs.isEmpty()) null else hrs.average().roundToInt() to hrs.max()
 }
 
+/** The zone, from 0, that [hr] is in; below zone 1 counts as zone 1, as on the watch. */
+fun zoneOf(hr: Int, zoneStarts: List<Int>): Int = (zoneStarts.count { hr >= it } - 1).coerceAtLeast(0)
+
 /** How long the heart rate has stayed in the zone of the last reading in [segment], by the same rules as [zoneMs]. */
 fun zoneStreakMs(segment: List<TrackPoint>, zoneStarts: List<Int>): Long {
-    fun zone(hr: Int) = (zoneStarts.count { hr >= it } - 1).coerceAtLeast(0)
+    fun zone(hr: Int) = zoneOf(hr, zoneStarts)
     val readings = segment.filter { it.hr != null }
     val last = readings.lastOrNull() ?: return 0
     var since = last

@@ -134,8 +134,8 @@ class Commands(
         put("recording", tracker.recording.value?.let { buildJsonObject { put("startedAtMs", it.startedAtMs); put("paused", it.paused) } } ?: JsonNull)
         put("stats", tracker.stats.value?.let { s ->
             buildJsonObject {
-                put("movingS", s.movingS)
-                put("elapsedS", s.elapsedS)
+                put("movingS", s.movingMs / 1000)
+                put("elapsedS", s.elapsedMs / 1000)
                 put("distM", s.distM)
                 put("paceSKm", s.paceSKm)
                 put("gainM", s.gainM)

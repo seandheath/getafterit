@@ -93,9 +93,9 @@ class PebbleSessionTest {
         receive(watch(Keys.LAP_PRESSED to one(1)))
         assertEquals(1, host.laps)
         host.stats.value = Stats(
-            600, 2000, 300, 0, 0, 660, null, null, 0, 0, 0, 0, 0.0, SkiState.LIFT,
-            lap = 2, lapStartS = 400, lapStartM = 1500, lapStartMovingS = 380,
-            lastLap = LapTotals(400, 1500, 380), splitStartMovingS = 0, lastSplitS = null,
+            600_000, 2000, 300, 0, 0, 660_000, null, null, 0, 0, 0, 0, 0.0, SkiState.LIFT,
+            lap = 2, lapStartMs = 400_000, lapStartM = 1500, lapStartMovingMs = 380_000,
+            lastLap = LapTotals(400, 1500, 380), splitStartMovingMs = 0, lastSplitS = null,
         )
         val m = lastWith(Keys.LAP)
         assertEquals(Value.UInt16(2), m[Keys.LAP])
@@ -106,8 +106,8 @@ class PebbleSessionTest {
     @Test fun aWorkoutTimerGoesWithTheStats() {
         host.start()
         host.stats.value = Stats(
-            0, 0, null, 0, 0, 200, null, null, 0, 0, 0, 0, 0.0, SkiState.LIFT, 1, 0, 0, 0, null, 0, null,
-            TimerStats(3, 5, Phase.REST, 25, 155, 400),
+            0, 0, null, 0, 0, 200_000, null, null, 0, 0, 0, 0, 0.0, SkiState.LIFT, 1, 0, 0, 0, null, 0, null,
+            TimerStats(3, 5, Phase.REST, 24_001, 155_000, 400_000),
         )
         val m = lastWith(Keys.TIMER_ROUND)
         assertEquals(Value.UInt16(5), m[Keys.TIMER_ROUNDS])
@@ -119,8 +119,8 @@ class PebbleSessionTest {
     @Test fun zoneTimesGoAsZoneAndAbove() {
         host.start()
         host.stats.value = Stats(
-            0, 0, null, 0, 0, 200, null, null, 0, 0, 0, 0, 0.0, SkiState.LIFT, 1, 0, 0, 0, null, 0, null,
-            zoneS = listOf(10, 20, 30, 40, 50), zoneNowS = 7, sunsetMs = 1_800_000_000_000,
+            0, 0, null, 0, 0, 200_000, null, null, 0, 0, 0, 0, 0.0, SkiState.LIFT, 1, 0, 0, 0, null, 0, null,
+            zoneMs = listOf(10_000, 20_000, 30_000, 40_000, 50_000), zoneNowMs = 7_000, sunsetMs = 1_800_000_000_000,
         )
         val m = lastWith(Keys.ZONE_NOW_S)
         assertEquals(Value.UInt32(7), m[Keys.ZONE_NOW_S])

@@ -70,11 +70,13 @@ private fun AppContent(state: AppState) {
     // Each tab's saved state (History's period, filter and scroll) outlives a visit to an activity or another tab.
     val tabStates = rememberSaveableStateHolder()
 
-    // 1 Hz tick for the recording screen's "updated" time.
+    // Ticks on each whole second, and is that second exactly however late the tick runs, so the recording screen's
+    // timers, worked out from it, go up by exactly one second each tick.
     LaunchedEffect(Unit) {
         while (true) {
-            delay(1000)
-            nowMs = Clock.System.now().toEpochMilliseconds()
+            val next = (Clock.System.now().toEpochMilliseconds() / 1000 + 1) * 1000
+            delay(next - Clock.System.now().toEpochMilliseconds())
+            nowMs = next
         }
     }
 

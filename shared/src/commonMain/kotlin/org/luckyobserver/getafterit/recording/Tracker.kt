@@ -47,6 +47,7 @@ import org.luckyobserver.getafterit.metrics.TimerRecord
 import org.luckyobserver.getafterit.metrics.TrackStats
 import org.luckyobserver.getafterit.metrics.topSpeed
 import org.luckyobserver.getafterit.metrics.zoneMs
+import org.luckyobserver.getafterit.metrics.zoneOf
 import org.luckyobserver.getafterit.metrics.zoneStreakMs
 import org.luckyobserver.getafterit.peripheral.Fix
 import org.luckyobserver.getafterit.peripheral.LapTotals
@@ -194,6 +195,8 @@ class Tracker(
         if (paused) recorder.pause()
         livePace = newLivePace()
         _recording.value = readRecording()
+        // So the screen's timers stop, or go on, at once.
+        pushStats()
     }
 
     override fun bookmark(timeMs: Long, note: String) {
@@ -534,21 +537,31 @@ class Tracker(
         val splits = if (settings.value.miles) t.miSplits else t.kmSplits
         val zoneStarts = settings.value.zoneStarts(Clock.System.todayIn(TimeZone.currentSystemDefault()))
         val elevations = segments.flatten().mapNotNull { it.eleM }
+        val paused = session.paused
+        val (movingMs, moving) = recorder.movingAt(now)
+        // The time since the last point counts toward the zone the heart rate is in now, if that's the last point's.
+        val hr = currentHr()
+        val last = segments.last().lastOrNull()
+        val zone = hr?.let { zoneOf(it, zoneStarts) }
+            ?.takeIf { !paused && zoneStarts.isNotEmpty() && last?.hr != null && zoneOf(last.hr, zoneStarts) == it }
+        val sinceLast = if (zone != null) now - last!!.timeMs else 0
         _stats.value = Stats(
-            t.movingMs / 1000, t.distM.roundToLong(), pace, t.gainM.roundToLong(), t.lossM.roundToLong(),
-            (now - startedAt) / 1000, currentHr(), t.avgHr, now,
+            movingMs, t.distM.roundToLong(), pace, t.gainM.roundToLong(), t.lossM.roundToLong(),
+            now - startedAt, hr, t.avgHr, now,
             t.skiRuns, t.downhillM.roundToLong(), t.descentM.roundToLong(), t.topMps, t.skiState,
-            starts.size, (lapStart.timeMs - startedAt) / 1000, lapStart.distM.roundToLong(), lapStart.movingMs / 1000, lastLap,
-            (splits.lastOrNull() ?: 0) / 1000, splits.lastOrNull()?.let { (it - (splits.getOrNull(splits.size - 2) ?: 0)) / 1000 },
+            starts.size, lapStart.timeMs - startedAt, lapStart.distM.roundToLong(), lapStart.movingMs, lastLap,
+            splits.lastOrNull() ?: 0, splits.lastOrNull()?.let { (it - (splits.getOrNull(splits.size - 2) ?: 0)) / 1000 },
             settings.value.timer?.let { timer ->
                 val state = timer.advance(timerProgress, session.activeMs(now)).second
-                TimerStats(state.round, timer.rounds, state.phase, state.leftMs?.let { (it + 999) / 1000 }, state.roundMs / 1000, state.workMs / 1000)
+                TimerStats(state.round, timer.rounds, state.phase, state.leftMs, state.roundMs, state.workMs)
             },
-            zoneMs(segments, zoneStarts).map { it / 1000 }, zoneStreakMs(segments.last(), zoneStarts) / 1000,
+            zoneMs(segments, zoneStarts).mapIndexed { i, ms -> if (i == zone) ms + sinceLast else ms },
+            zoneStreakMs(segments.last(), zoneStarts) + sinceLast,
             segments.mapNotNull(::topSpeed).maxOfOrNull { it.speedMps!! } ?: 0.0,
             recorder.lastPosition()?.let { sunsetMs(it, now) },
             elevations.lastOrNull(), elevations.minOrNull(), elevations.maxOrNull(),
             t.lastRun, t.runMs / 1000, t.liftMs / 1000, t.longestRunM, t.tallestRunM,
+            moving, zone, paused,
         )
     }
 
