@@ -3,7 +3,11 @@ package org.luckyobserver.getafterit.ui
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
+import org.luckyobserver.getafterit.metrics.PaceFilter
+import org.luckyobserver.getafterit.metrics.RunSummary
+import org.luckyobserver.getafterit.metrics.STANDARD_EFFORTS
 import org.luckyobserver.getafterit.metrics.Sample
+import org.luckyobserver.getafterit.settings.SummaryStat
 import org.luckyobserver.getafterit.metrics.TrackPoint
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -11,6 +15,15 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class FormatTest {
+    @Test fun skiVerticalIsAnAmountWhileDescentIsMinusBesideClimbsPlus() {
+        // 50 m lost on foot; 600 m skied down.
+        val run = RunSummary("a", "a", "Ski", 0, 3_600_000, 1_800_000, 1000.0, 50.0, 50.0, null, null, null, 2, 1500.0, 600.0, 10.0,
+            0, 0, null, 0.0, null, null, 0, 0.0, 0.0, emptyMap(), emptyMap(), List(5) { 0L }, listOf(100, 120, 140, 160, 180),
+            PaceFilter.STOPPED_MPS, null, emptyMap(), null, null, "", null, 3_000_000, efforts = STANDARD_EFFORTS)
+        assertEquals("600 m", summaryValue(SummaryStat.VERTICAL, run, miles = false))
+        assertEquals("-50 m", summaryValue(SummaryStat.DESCENT, run, miles = false))
+    }
+
     @Test fun fileSizesAreShortAndBaseThousand() {
         assertEquals("0 B", formatFileSize(0))
         assertEquals("900 B", formatFileSize(900))

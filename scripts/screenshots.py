@@ -1,8 +1,8 @@
 """README screenshots, retaken from scratch: `make screenshots`, or only some with
 `make screenshots SHOTS="phone-start phone-history"` (the names in PHONE, without .png).
 
-Seeds the app with made-up but plausible data (runs around the Central Park Reservoir since
-mid-September, a ski day at Arapahoe Basin, the reservoir route) and drives the dev shell's test phone
+Seeds the app with made-up but plausible data (runs around the Central Park Reservoir from
+mid-September to the day it runs, a ski day at Arapahoe Basin, the reservoir route) and drives the dev shell's test phone
 (run-test-emulator). Map and elevation downloads are cached in ~/.cache/getafterit-screenshots.
 """
 import heapq, io, json, math, os, random, re, subprocess, sys, tarfile, time, urllib.error, urllib.parse, urllib.request
@@ -220,7 +220,8 @@ def seed():
     course = "\n".join(["Central Park Reservoir"] + [f"{a},{b}" for a, b in res.route])
     files["course.txt"] = files["courses/Central Park Reservoir.txt"] = course
     day = datetime(YEAR, 9, 15)
-    while day <= datetime(YEAR, 12, 8):
+    # Up to the day of the shots, which the phone's clock decides, so History's week has runs in it.
+    while day <= max(datetime(YEAR, 12, 8), datetime.now()):
         if day.weekday() in (1, 3, 6) and (day.month, day.day) != (12, 6):  # Tue, Thu, Sun; not the ski weekend
             loops = {1: 2, 3: 1, 6: 3}[day.weekday()] if random.random() > 0.25 else random.choice([1, 2])
             t0 = at(day.month, day.day, random.choice([650, 705, 715, 722, 730]), NY)
@@ -278,6 +279,11 @@ def find(text, n=0):
 
 def tap(text, n=0, wait=1.5):
     hit = find(text, n)
+    for _ in range(5):  # a screen or sheet still opening, on a slow emulator
+        if hit:
+            break
+        time.sleep(1)
+        hit = find(text, n)
     if not hit:
         raise RuntimeError(f"nothing reads {text!r} on screen: {[t for t, _, _ in nodes()]}")
     adb("shell", "input", "tap", *map(str, hit))
@@ -307,6 +313,15 @@ def scroll_to(text, y=300, n=0):
 def shot(name, crop=None):
     if not wanted(name):
         return
+    # The demo status bar, set again for each shot: a freshly booted phone turns demos off again after a while,
+    # and System UI ignores its commands until it has seen them allowed.
+    adb("shell", "settings", "put", "global", "sysui_demo_allowed", "1")
+    time.sleep(1)
+    for c in [["enter"], ["clock", "-e", "hhmm", "0930"], ["notifications", "-e", "visible", "false"],
+              ["battery", "-e", "level", "100", "-e", "plugged", "false"],
+              ["network", "-e", "wifi", "show", "-e", "level", "4", "-e", "mobile", "show", "-e", "datatype", "3g", "-e", "level", "4"]]:
+        adb("shell", "am", "broadcast", "-a", "com.android.systemui.demo", "-e", "command", *c)
+    time.sleep(1)
     img = Image.open(io.BytesIO(adb("exec-out", "screencap", "-p")))
     if crop:
         img = img.crop((0, crop[0], img.width, crop[1]))
@@ -354,7 +369,8 @@ def start_phone():
         proc = subprocess.Popen(["run-test-emulator"], env={**os.environ, "TMPDIR": tmp},
                                 stdout=open(os.path.join(CACHE, "emulator.log"), "w"), stderr=subprocess.STDOUT)
     adb("wait-for-device")
-    while adb("shell", "getprop", "sys.boot_completed").strip() != b"1":
+    # adbd restarts while it boots, failing a command or two.
+    while adb("shell", "getprop", "sys.boot_completed", check=False).strip() != b"1":
         time.sleep(2)
     return proc
 
@@ -367,11 +383,6 @@ def prepare_phone(data):
     # Stands in for pairing a watch, which the app asks for first.
     adb("shell", "cmd", "companiondevice", "associate", "0", PKG, "AA:BB:CC:DD:EE:01", check=False)
     adb("shell", "cmd", "uimode", "night", "yes")
-    adb("shell", "settings", "put", "global", "sysui_demo_allowed", "1")
-    for c in [["enter"], ["clock", "-e", "hhmm", "0930"], ["notifications", "-e", "visible", "false"],
-              ["battery", "-e", "level", "100", "-e", "plugged", "false"],
-              ["network", "-e", "wifi", "show", "-e", "level", "4", "-e", "mobile", "show", "-e", "datatype", "3g", "-e", "level", "4"]]:
-        adb("shell", "am", "broadcast", "-a", "com.android.systemui.demo", "-e", "command", *c)
     open(os.path.join(CACHE, "data.tar"), "wb").write(data)
     adb("push", os.path.join(CACHE, "data.tar"), "/data/local/tmp/data.tar")
     run_as("mkdir -p files && tar -xf /data/local/tmp/data.tar -C files")

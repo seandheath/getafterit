@@ -91,7 +91,9 @@ with **Settings** at the top right; **Start** shows **Watch connected** when the
 
 ## Configuring
 
-Everything is set on the phone in **Settings**; changes reach the watch straight away.
+Everything is set on the phone in **Settings**; changes reach the watch straight away. Settings opens on a list of
+topics, each saying how it is set, with the watch, strap, map and backup showing a green or red dot for
+whether they're working; tap one to change it.
 
 ### General
 
@@ -99,10 +101,12 @@ Everything is set on the phone in **Settings**; changes reach the watch straight
 - **Weeks start on** and **Ski seasons start**: how History and Stats group days.
 - **Bookmark note**: whether a bookmark waits for a note or saves without one after a few seconds.
 - **Hold to stop**: how long the phone's stop button is held; the watch has its own, on its settings page.
-- **Heart rate zones**: the five zones used by the HR zone field, the Workout screen, each
-  activity's time in zones and Stats. One switch picks how they're set: **Birthday** (percents of
-  220 − age), **% of max** (percents of a max heart rate you set; 50, 60, 70, 80 and 90% to begin
-  with) or **Fixed bpm** (the heart rate each zone starts at).
+
+**Heart rate zones**, a topic of their own, are the five zones used by the HR zone field, the Workout
+screen, each activity's time in zones and Stats. One switch picks how they're set: **Birthday** (percents
+of 220 − age), **% of max** (percents of a max heart rate you set; 50, 60, 70, 80 and 90% to begin with),
+**Fixed** (the heart rate each zone starts at) or **MAF** (Maffetone's 180 − age, with an adjustment for
+your training, and zone 2, the aerobic zone, from 10 below it up to it).
 
 The watch's own settings (its screens, backlight, map orientation, off-route warning and which
 activities it lists) are on its settings page in the Pebble app.
@@ -113,7 +117,7 @@ activities it lists) are on its settings page in the Pebble app.
 
 Heart rate comes from the watch's wrist sensor unless a strap is set up:
 
-1. Turn on **Use a chest strap**.
+1. In **Heart rate strap**, turn on **Use a chest strap**.
 2. Put the strap on so it wakes up, then tap **No strap paired** and pick it from the list.
 
 The phone connects to the strap and passes its readings to the watch. If the strap goes quiet for

@@ -467,7 +467,7 @@ private fun statValue(
     PhoneStat.LAST_SPLIT_TIME -> stats?.lastSplitS?.let { formatDuration(it) }
     PhoneStat.LAST_SPLIT_PACE -> formatPace(stats?.lastSplitS?.let { (it * 1000 / splitM(miles)).toInt() }, miles)
     PhoneStat.RUNS -> stats?.skiRuns?.toString()
-    PhoneStat.VERTICAL -> stats?.let { "-" + formatElevation(it.descentM, miles) }
+    PhoneStat.VERTICAL -> stats?.let { formatElevation(it.descentM, miles) }
     PhoneStat.TOP_SPEED -> stats?.let { formatSpeedMps(it.topMps, miles) }
     PhoneStat.DOWNHILL -> stats?.let { formatDistance(it.downhillM.toDouble(), miles) }
     PhoneStat.ZONE_NOW -> stats?.takeIf { it.hr != null && it.zoneMs.isNotEmpty() }?.let { formatDuration(it.zoneNowMs / 1000) }
@@ -479,15 +479,15 @@ private fun statValue(
     PhoneStat.CLIMB_TO_GO -> route?.climbRemainingM?.let { "+" + formatElevation(it.roundToLong(), miles) }
     // Counted down to the sunset; nothing once it's down.
     PhoneStat.DAYLIGHT -> stats?.sunsetMs?.takeIf { it > nowMs }?.let { formatDuration((it - nowMs) / 1000) }
-    PhoneStat.LAST_RUN_VERTICAL -> stats?.lastRun?.let { "-" + formatElevation(it.dropM.roundToLong(), miles) }
+    PhoneStat.LAST_RUN_VERTICAL -> stats?.lastRun?.let { formatElevation(it.dropM.roundToLong(), miles) }
     PhoneStat.LAST_RUN_TIME -> stats?.lastRun?.let { formatDuration(it.movingMs / 1000) }
     PhoneStat.LAST_RUN_TOP_SPEED -> stats?.lastRun?.let { formatSpeedMps(it.topMps, miles) }
     PhoneStat.LAST_RUN_SPEED -> stats?.lastRun?.takeIf { it.movingMs > 0 }?.let { formatSpeedMps(it.distM * 1000 / it.movingMs, miles) }
     PhoneStat.LAST_RUN_DISTANCE -> stats?.lastRun?.let { formatDistance(it.distM, miles) }
     PhoneStat.LONGEST_RUN -> stats?.let { formatDistance(it.longestRunM, miles) }
-    PhoneStat.TALLEST_RUN -> stats?.let { "-" + formatElevation(it.tallestRunM.roundToLong(), miles) }
+    PhoneStat.TALLEST_RUN -> stats?.let { formatElevation(it.tallestRunM.roundToLong(), miles) }
     PhoneStat.PEAK_ALTITUDE -> stats?.maxEleM?.let { formatElevation(it.roundToLong(), miles) }
-    PhoneStat.AVG_VERTICAL -> stats?.takeIf { it.skiRuns > 0 }?.let { "-" + formatElevation(it.descentM / it.skiRuns, miles) }
+    PhoneStat.AVG_VERTICAL -> stats?.takeIf { it.skiRuns > 0 }?.let { formatElevation(it.descentM / it.skiRuns, miles) }
     PhoneStat.ON_RUNS -> stats?.let { formatDuration(it.runS) }
     PhoneStat.ON_LIFTS -> stats?.let { formatDuration(it.liftS) }
     PhoneStat.ABOVE_BASE -> stats?.let { s -> s.eleM?.let { e -> s.minEleM?.let { formatElevation((e - it).roundToLong(), miles) } } }

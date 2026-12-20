@@ -504,10 +504,10 @@ internal fun recordItems(records: Records, miles: Boolean): List<Triple<String, 
     records.longestWorkout?.let { Triple("Longest workout", it, formatDuration(it.timeMs / 1000)) },
     records.highestAvgHr?.let { Triple("Highest workout avg HR", it, "${it.avgHr} bpm") },
     records.topSpeed?.let { Triple("Top speed skiing", it, formatSpeedMps(it.topSpeedMps, miles)) },
-    records.mostVertical?.let { Triple("Most vertical in a ski day", it, "-" + formatElevation(it.descentM.roundToLong(), miles)) },
+    records.mostVertical?.let { Triple("Most vertical in a ski day", it, formatElevation(it.descentM.roundToLong(), miles)) },
     records.mostRuns?.let { Triple("Most runs in a ski day", it, "${it.skiRuns}") },
     records.longestRun?.let { Triple("Longest ski run", it, formatDistance(it.longestRunM, miles)) },
-    records.tallestRun?.let { Triple("Tallest ski run", it, "-" + formatElevation(it.tallestRunM.roundToLong(), miles)) },
+    records.tallestRun?.let { Triple("Tallest ski run", it, formatElevation(it.tallestRunM.roundToLong(), miles)) },
     records.peakAltitude?.let { Triple("Peak altitude skiing", it, formatElevation(it.maxEleM!!.roundToLong(), miles)) },
 )
 

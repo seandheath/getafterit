@@ -1,5 +1,10 @@
 # Changelog
 
+## release-0.3.14 (2026-12-20)
+
+- Ski vertical, run drops and the tallest run read as plain amounts, without a minus sign.
+- New screenshots and README for Settings as a list of topics.
+
 ## release-0.3.13 (2026-12-20)
 
 - Start screen: the phone, watch and GPS status as small pills, and the activity in a card tinted with its colour, with its route or timer; a workout's timer drawn to scale below

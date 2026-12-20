@@ -554,10 +554,10 @@ private fun Records(records: List<SetRecord>, miles: Boolean) {
             RecordOf.CLIMB -> "Most climb" to "+" + formatElevation(r.value.roundToLong(), miles)
             RecordOf.MOVING_TIME -> "Longest time" to formatDuration(r.value.toLong() / 1000)
             RecordOf.TOP_SPEED -> "Top speed" to formatSpeedMps(r.value, miles)
-            RecordOf.VERTICAL -> "Most vertical" to "-" + formatElevation(r.value.roundToLong(), miles)
+            RecordOf.VERTICAL -> "Most vertical" to formatElevation(r.value.roundToLong(), miles)
             RecordOf.RUNS -> "Most runs" to "${r.value.toInt()}"
             RecordOf.LONGEST_RUN -> "Longest run" to formatDistance(r.value, miles)
-            RecordOf.TALLEST_RUN -> "Tallest run" to "-" + formatElevation(r.value.roundToLong(), miles)
+            RecordOf.TALLEST_RUN -> "Tallest run" to formatElevation(r.value.roundToLong(), miles)
             RecordOf.PEAK_ALTITUDE -> "Peak altitude" to formatElevation(r.value.roundToLong(), miles)
             RecordOf.WORKOUT_TIME -> "Longest workout" to formatDuration(r.value.toLong() / 1000)
             RecordOf.AVG_HR -> "Highest average HR" to "${r.value.toInt()} bpm"
@@ -604,7 +604,7 @@ internal fun summaryValue(stat: SummaryStat, run: RunSummary, miles: Boolean): S
         SummaryStat.AVG_HR -> run.avgHr?.toString() ?: "--"
         SummaryStat.MAX_HR -> run.maxHr?.toString() ?: "--"
         SummaryStat.RUNS -> "${run.skiRuns}"
-        SummaryStat.VERTICAL -> "-" + formatElevation(run.descentM.roundToLong(), miles)
+        SummaryStat.VERTICAL -> formatElevation(run.descentM.roundToLong(), miles)
         SummaryStat.DOWNHILL -> formatDistance(run.downhillM, miles)
         SummaryStat.TOP_SPEED -> formatSpeedMps(run.topSpeedMps, miles)
         SummaryStat.RUN_SPEED -> speed(run.downhillM, run.downhillMs)
@@ -1197,7 +1197,7 @@ private fun SkiRuns(runs: List<SkiRun>, points: List<TrackPoint>, miles: Boolean
     val fastest = runs.indices.maxBy { runs[it].avgMps }
     Text(
         "Fastest: run ${fastest + 1}, ${formatSpeedMps(runs[fastest].avgMps, miles)} average · " +
-            "-${formatElevation((runs.sumOf { it.dropM } / runs.size).roundToLong(), miles)} a run on average",
+            "${formatElevation((runs.sumOf { it.dropM } / runs.size).roundToLong(), miles)} a run on average",
         style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp),
     )
     runs.forEachIndexed { i, r ->
@@ -1205,7 +1205,7 @@ private fun SkiRuns(runs: List<SkiRun>, points: List<TrackPoint>, miles: Boolean
         ListItem(
             leadingContent = { Box(Modifier.width(12.dp).height(32.dp).background(Color(RUN_COLORS[i % RUN_COLORS.size]), MaterialTheme.shapes.extraSmall)) },
             overlineContent = { Text("Run ${i + 1} · ${formatTime(r.start.timeMs)}") },
-            headlineContent = { Text("-${formatElevation(r.dropM.roundToLong(), miles)} over ${formatDistance(r.distM, miles)}") },
+            headlineContent = { Text("${formatElevation(r.dropM.roundToLong(), miles)} over ${formatDistance(r.distM, miles)}") },
             supportingContent = {
                 Text("${formatDuration((r.end.timeMs - r.start.timeMs) / 1000)} · avg ${formatSpeedMps(r.avgMps, miles)} · top ${formatSpeedMps(r.topMps, miles)}$hr")
             },

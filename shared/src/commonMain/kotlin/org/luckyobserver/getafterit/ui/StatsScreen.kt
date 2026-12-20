@@ -805,7 +805,7 @@ private fun Metric.format(value: Double, miles: Boolean) = when (this) {
     Metric.TIME -> formatDuration(value.roundToLong())
     Metric.DISTANCE, Metric.DOWNHILL -> formatDistance(value, miles)
     Metric.CLIMB -> formatElevation(value.roundToLong(), miles)
-    Metric.VERTICAL -> "-" + formatElevation(value.roundToLong(), miles)
+    Metric.VERTICAL -> formatElevation(value.roundToLong(), miles)
 }
 
 /** Under a bar: a weekday's initial, a week's first day, a month's initial or a year; in a custom range ([period] null), a day or a month. */
