@@ -9,9 +9,13 @@ import java.net.URL
 
 // tile.openstreetmap.org rejects requests without an app-identifying User-Agent.
 internal const val USER_AGENT = "GetAfterIt/${BuildConfig.VERSION_NAME} (activity tracker)"
+private const val CONNECT_TIMEOUT_MS = 10_000
+private const val READ_TIMEOUT_MS = 15_000
 
 internal fun httpGet(url: String): ByteArray {
     val conn = URL(url).openConnection() as HttpURLConnection
+    conn.connectTimeout = CONNECT_TIMEOUT_MS
+    conn.readTimeout = READ_TIMEOUT_MS
     conn.setRequestProperty("User-Agent", USER_AGENT)
     try {
         if (conn.responseCode != 200) throw IOException("$url HTTP ${conn.responseCode}")
@@ -28,10 +32,16 @@ class AndroidTiles(private val context: Context) : TilePlatform {
 
     override fun decode(png: ByteArray): IntArray {
         val bitmap = BitmapFactory.decodeByteArray(png, 0, png.size) ?: throw IOException("a tile is not a decodable image")
-        val pixels = IntArray(TILE * TILE)
-        bitmap.getPixels(pixels, 0, TILE, 0, 0, TILE, TILE)
-        bitmap.recycle()
-        return pixels
+        try {
+            if (bitmap.width < TILE || bitmap.height < TILE) {
+                throw IOException("a tile is smaller than ${TILE}x$TILE (${bitmap.width}x${bitmap.height})")
+            }
+            val pixels = IntArray(TILE * TILE)
+            bitmap.getPixels(pixels, 0, TILE, 0, 0, TILE, TILE)
+            return pixels
+        } finally {
+            bitmap.recycle()
+        }
     }
 
     override fun renderOffline(z: Int, x: Int, y: Int) = OfflineMap.render(context, z, x, y)

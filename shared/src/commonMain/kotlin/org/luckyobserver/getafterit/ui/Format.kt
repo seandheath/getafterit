@@ -20,9 +20,11 @@ fun Double.fixed(decimals: Int): String {
 /** This number with at least two digits, as "%02d" writes it. */
 fun Long.twoDigits(): String = toString().padStart(2, '0')
 
-fun formatDuration(secs: Long): String =
-    if (secs >= 3600) "${secs / 3600}:${(secs / 60 % 60).twoDigits()}:${(secs % 60).twoDigits()}"
-    else "${secs / 60}:${(secs % 60).twoDigits()}"
+fun formatDuration(secs: Long): String {
+    val s = secs.coerceAtLeast(0)
+    return if (s >= 3600) "${s / 3600}:${(s / 60 % 60).twoDigits()}:${(s % 60).twoDigits()}"
+    else "${s / 60}:${(s % 60).twoDigits()}"
+}
 
 /** A whole number of minutes, as "20 min" or, in whole hours, "1 hour". */
 fun formatMinutes(min: Int): String = if (min % 60 == 0) "${min / 60} hour" + (if (min > 60) "s" else "") else "$min min"

@@ -17,7 +17,7 @@ class HistoryStatsTest {
     private fun run(day: String, distM: Double = 5000.0, movingMs: Long = 1_800_000, gainM: Double = 50.0, activity: String = "running",
                     hour: Int = 10, skiRuns: Int = 0, topMps: Double = 0.0) =
         RunSummary("$day $hour", day, activity, cal.millis(LocalDate.parse(day)) + hour * 3_600_000L, movingMs + 60_000, movingMs, distM, gainM, gainM,
-            null, null, null, skiRuns, skiRuns * 1000.0, skiRuns * 300.0, topMps, skiRuns * 120_000L, skiRuns * 300_000L, null, 0.0, null, null, 0, skiRuns * 400.0, skiRuns * 50.0, emptyMap(), emptyMap(), List(5) { 0L }, ZONES, PaceFilter.STOPPED_MPS, null, null, null, emptyMap(), emptyMap(), null, null, "", null)
+            null, null, null, skiRuns, skiRuns * 1000.0, skiRuns * 300.0, topMps, skiRuns * 120_000L, skiRuns * 300_000L, null, 0.0, null, null, 0, skiRuns * 400.0, skiRuns * 50.0, emptyMap(), emptyMap(), List(5) { 0L }, ZONES, PaceFilter.STOPPED_MPS, null, emptyMap(), null, null, "", null, movingMs + 60_000, efforts = STANDARD_EFFORTS)
 
     @Test fun periodsStartOnTheWeekStartAndTheFirstOfTheMonthAndYear() {
         val thursday = LocalDate.parse("2026-12-10")
@@ -92,5 +92,17 @@ class HistoryStatsTest {
         assertEquals("2026-12-05 10", r.longestWorkout!!.file)
         assertEquals("2026-12-06 10", r.highestAvgHr!!.file)
         assertEquals("2026-12-07 10", r.longest!!.file)
+    }
+
+    @Test fun fastestIgnoresZeroMovingTimeAndSkiDaysKeepRpeAndMaxEndTime() {
+        val zeroTime = run("2026-12-01", distM = 10_000.0, movingMs = 0)
+        val valid = run("2026-12-02", distM = 6_000.0, movingMs = 1_800_000)
+        assertEquals("2026-12-02 10", Records(listOf(zeroTime, valid), ::workout, ::ski).fastest!!.file)
+
+        val longFirst = run("2026-12-05", activity = "skiing", hour = 9, movingMs = 4 * 3_600_000).copy(rpe = 7)
+        val shorterOverlap = run("2026-12-05", activity = "skiing", hour = 10, movingMs = 1_800_000)
+        val day = skiDays(listOf(longFirst, shorterOverlap), ::ski, TimeZone.UTC).single()
+        assertEquals(7, day.rpe)
+        assertEquals(4 * 3_600_000L + 60_000L, day.elapsedMs)
     }
 }

@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -37,6 +38,7 @@ import org.luckyobserver.getafterit.lastModifiedMs
 import org.luckyobserver.getafterit.map.PisteMap
 import org.luckyobserver.getafterit.map.TileStore
 import org.luckyobserver.getafterit.metrics.ActivityDetail
+import org.luckyobserver.getafterit.metrics.Bookmark
 import org.luckyobserver.getafterit.metrics.RunLibrary
 import org.luckyobserver.getafterit.metrics.RunSummary
 import org.luckyobserver.getafterit.metrics.analyze
@@ -73,8 +75,8 @@ interface Platform {
     fun openFile(file: Path)
     /** Opens the camera to save a photo at [file]; [AppState.photoTaken] gets whether it did. */
     fun takePhoto(file: Path)
-    /** Offers [image] to other apps as a PNG. */
-    fun shareImage(title: String, image: ImageBitmap)
+    /** Offers [images] to other apps as PNGs, each named for [title] and its name. */
+    fun shareImages(title: String, images: List<Pair<String, ImageBitmap>>)
     /** Keeps the screen on while this is shown. */
     @Composable fun KeepScreenOn()
     /** The imported offline map and its style, which the platform renders. */
@@ -145,7 +147,7 @@ interface JobPlatform {
  * names it: found at the start, it was cut short with the app. [onRestored] follows a restore.
  */
 class Jobs(
-    private val scope: CoroutineScope,
+    internal val scope: CoroutineScope,
     val platform: JobPlatform,
     private val pistes: PisteMap,
     private val runs: RunLibrary,
@@ -195,8 +197,8 @@ class Jobs(
             }
         }
         scope.launch {
-            backup.pending.collect {
-                backingUp = it > 0
+            backup.keepRunning.collect {
+                backingUp = it
                 keepRunning()
             }
         }
@@ -257,8 +259,7 @@ class Jobs(
             // The folder's files come from outside the app, so a bad one is reported rather than crashing.
             restoreStatus = withContext(Dispatchers.IO) {
                 try {
-                    backup.restore(folder)
-                    "Restored."
+                    backup.restore(folder)?.let { "Restored, except: $it." } ?: "Restored."
                 } catch (e: IOException) {
                     "Couldn't restore: ${e.message}"
                 } catch (e: IllegalArgumentException) {
@@ -382,15 +383,21 @@ class AppState(
         private set
     var history by mutableStateOf<List<RunSummary>>(emptyList())
         private set
+    /** Whether [history] has been read from storage yet: until then, empty doesn't mean no activities. */
+    var historyLoaded by mutableStateOf(false)
+        private set
     /** The activity whose screen is open. */
     var openRun by mutableStateOf<RunSummary?>(null)
     var routes by mutableStateOf<List<CourseStore.Saved>>(emptyList())
         private set
-    /** Routes and activity files deleted while their Undo is still offered. */
+    /** Routes, activity files and trail maps deleted while their Undo is still offered. */
     var hiddenRoutes by mutableStateOf(setOf<String>())
         private set
     var hiddenRuns by mutableStateOf(setOf<String>())
         private set
+    var hiddenPistes by mutableStateOf(setOf<String>())
+        private set
+    private var skiAreasSavedMs: Long? = Long.MIN_VALUE
     val snackbar = SnackbarHostState()
     /** Bumped whenever permissions may have changed, so the setup list recomputes. */
     var permissionCheck by mutableStateOf(0)
@@ -425,20 +432,37 @@ class AppState(
         private set
     var backupAsk by mutableStateOf<BackupAsk?>(null)
         private set
+    private var backupRefreshJob: Job? = null
 
     init {
-        refreshOffline()
+        // Dismiss any active Undo snackbar when the screen closes so pending deletes finish on the process scope.
+        scope.coroutineContext[Job]?.invokeOnCompletion {
+            snackbar.currentSnackbarData?.dismiss()
+        }
         checkUpdate()
         // Recordings from before activities were saved by name, or a rename the app was closed during.
         scope.launch { applyRenames() }
         // Writes fail in the background, the recording's too, so their errors are shown as they're recorded.
         scope.launch { backup.state.collect { refreshBackup() } }
+        // An activity just stopped, here or on the watch, opens once History has it.
+        scope.launch {
+            tracker.saved.filterNotNull().collect { file ->
+                refreshHistory()
+                openRun = history.firstOrNull { it.file == file }
+                askDistanceFor = openRun?.takeIf { store.get().asksDistance(it.activity) }?.file
+                tracker.savedShown()
+            }
+        }
         scope.launch { backup.pending.collect { if (it == 0) refreshBackup() } }
         scope.launch {
             snapshotFlow { jobs.finished }.collect {
-                // A download brings new ski areas.
-                skiAreas = withContext(Dispatchers.IO) { jobs.platform.skiAreas() }
-                refreshOffline()
+                // Only re-parse ski_areas.geojson.gz on startup or when its file timestamp changed.
+                val savedMs = withContext(Dispatchers.IO) { jobs.platform.openSkiMapSavedMs("ski_areas") }
+                if (savedMs != skiAreasSavedMs) {
+                    skiAreasSavedMs = savedMs
+                    skiAreas = withContext(Dispatchers.IO) { jobs.platform.skiAreas() }
+                }
+                reloadOffline()
                 course = courses.get()
                 refreshHistory()
                 refreshRoutes()
@@ -482,17 +506,18 @@ class AppState(
         }
         if (installed == null || !store.get().updateCheck) return
         scope.launch {
-            val latest = try {
-                withContext(Dispatchers.IO) { platform.latestReleaseTag() }
+            try {
+                val latest = withContext(Dispatchers.IO) { platform.latestReleaseTag() }
+                if (newerRelease(latest, installed)) {
+                    update = latest
+                    updateStatus = "$latest available · $installed installed"
+                } else {
+                    updateStatus = "$installed, up to date"
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 updateStatus = "Couldn't check: ${e.message}"
-                return@launch
-            }
-            if (newerRelease(latest, installed)) {
-                update = latest
-                updateStatus = "$latest available · $installed installed"
-            } else {
-                updateStatus = "$installed, up to date"
             }
         }
     }
@@ -515,6 +540,7 @@ class AppState(
 
     private suspend fun refreshHistory() {
         history = withContext(Dispatchers.IO) { runs.all() }
+        historyLoaded = true
     }
 
     private suspend fun refreshRoutes() {
@@ -539,7 +565,7 @@ class AppState(
     /** Hides the route at once and deletes it unless Undo is tapped. */
     fun deleteRoute(name: String) {
         hiddenRoutes = hiddenRoutes + name
-        scope.launch {
+        jobs.scope.launch {
             if (deleteStands(name)) {
                 withContext(Dispatchers.IO) { courses.delete(name) }
                 course = courses.get()
@@ -551,12 +577,24 @@ class AppState(
 
     fun deleteRun(run: RunSummary) {
         hiddenRuns = hiddenRuns + run.parts
-        scope.launch {
+        jobs.scope.launch {
             if (deleteStands(run.title)) {
                 withContext(Dispatchers.IO) { run.parts.forEach { runs.delete(it) } }
                 refreshHistory()
             }
             hiddenRuns = hiddenRuns - run.parts.toSet()
+        }
+    }
+
+    /** Hides the trail map at once and deletes it unless Undo is tapped. */
+    fun deletePistes(name: String) {
+        hiddenPistes = hiddenPistes + name
+        jobs.scope.launch {
+            if (deleteStands(name)) {
+                withContext(Dispatchers.IO) { pistes.delete(name) }
+                reloadOffline()
+            }
+            hiddenPistes = hiddenPistes - name
         }
     }
 
@@ -576,8 +614,12 @@ class AppState(
         }
     }
 
-    suspend fun setBookmarkNote(run: RunSummary, timeMs: Long, note: String) =
-        withContext(Dispatchers.IO) { run.parts.forEach { runs.setBookmarkNote(it, timeMs, note) } }
+    /** Replaces [run]'s bookmarks; on a ski day each goes in the part it was made in, the first that ends at or after it. */
+    suspend fun setBookmarks(run: RunSummary, marks: List<Bookmark>) = withContext(Dispatchers.IO) {
+        val ends = run.parts.map { part -> runs.track(part).segments.flatten().last().timeMs }
+        fun partOf(b: Bookmark) = ends.indexOfFirst { b.timeMs <= it }.takeIf { it >= 0 } ?: ends.lastIndex
+        run.parts.forEachIndexed { i, part -> runs.setBookmarks(part, marks.filter { partOf(it) == i }) }
+    }
 
     /** A ski day keeps its notes in its first part, which its detail is read from. */
     fun setRpe(run: RunSummary, rpe: Int?) {
@@ -601,12 +643,20 @@ class AppState(
 
     suspend fun setLaps(run: RunSummary, laps: List<Long>) = withContext(Dispatchers.IO) { runs.setLaps(run.parts.first(), laps) }
 
-    // The file comes from the user, so a bad one is reported on screen rather than crashing.
-    fun loadCourse(name: String, read: () -> String) {
+    /**
+     * Adds the GPX [read] gives to the routes as [name]; [follow] also makes it the route followed.
+     * The file comes from the user, so a bad one is reported on screen rather than crashing.
+     */
+    fun loadCourse(name: String, follow: Boolean, read: () -> String) {
         try {
-            courses.load(name, read())
+            val xml = read()
+            if (follow) {
+                courses.load(name, xml)
+                saveSettings(store.get().copy(followRoute = true, routeLaps = 1))
+            } else {
+                courses.save(name, parseGpx(xml))
+            }
             courseError = null
-            saveSettings(store.get().copy(routeLaps = 1))
         } catch (e: IllegalArgumentException) {
             courseError = e.message
         } catch (e: IOException) {
@@ -631,11 +681,30 @@ class AppState(
     }
 
     fun refreshOffline() {
-        openSkiMapKept = jobs.platform.openSkiMapKeptBytes()
-        offlineMap = platform.offlineMap()
-        offlineTheme = platform.offlineTheme()
-        trailMaps = pistes.all().map { StoredFile(it.name, SystemFileSystem.metadataOrNull(it.file)!!.size, it.file.lastModifiedMs()) }
+        scope.launch { reloadOffline() }
     }
+
+    private suspend fun reloadOffline() {
+        val snapshot = withContext(Dispatchers.IO) {
+            OfflineSnapshot(
+                openSkiMapKept = jobs.platform.openSkiMapKeptBytes(),
+                offlineMap = platform.offlineMap(),
+                offlineTheme = platform.offlineTheme(),
+                trailMaps = pistes.all().map { StoredFile(it.name, SystemFileSystem.metadataOrNull(it.file)!!.size, it.file.lastModifiedMs()) },
+            )
+        }
+        openSkiMapKept = snapshot.openSkiMapKept
+        offlineMap = snapshot.offlineMap
+        offlineTheme = snapshot.offlineTheme
+        trailMaps = snapshot.trailMaps
+    }
+
+    private class OfflineSnapshot(
+        val openSkiMapKept: Long,
+        val offlineMap: StoredFile?,
+        val offlineTheme: StoredFile?,
+        val trailMaps: List<StoredFile>,
+    )
 
     /** Called once the platform has a new strap, or none. */
     fun refreshStrap() {
@@ -646,7 +715,15 @@ class AppState(
     /** Restoring always asks first; so does backing up to a folder that already holds a backup. */
     fun pickedBackupFolder(folder: String, restore: Boolean) {
         scope.launch {
-            val (has, name) = withContext(Dispatchers.IO) { backup.hasBackup(folder) to backup.folderName(folder) }
+            val (has, name) = try {
+                withContext(Dispatchers.IO) { backup.hasBackup(folder) to backup.folderName(folder) }
+            } catch (e: IOException) {
+                backupStatus = "Couldn't read that folder: ${e.message}"
+                return@launch
+            } catch (e: IllegalArgumentException) {
+                backupStatus = "Couldn't read that folder: ${e.message}"
+                return@launch
+            }
             when {
                 restore && !has -> backupStatus = "$name holds no backup to restore."
                 restore || has -> backupAsk = BackupAsk(folder, name, restore)
@@ -663,7 +740,7 @@ class AppState(
 
     fun stopBackup() {
         backup.setFolder(null)
-        scope.launch { refreshBackup() }
+        refreshBackup()
     }
 
     /** Backs up to [folder] from now on, starting with everything on the phone. */
@@ -681,20 +758,39 @@ class AppState(
     /** Adds [folder]'s activities and routes and takes its settings; the backup folder stays as it was. */
     private fun restoreFrom(folder: String) = jobs.restore(folder)
 
-    private suspend fun refreshBackup() {
+    private fun refreshBackup() {
+        backupRefreshJob?.cancel()
         val (folder, error) = backup.state.value
-        // Sized only once every change is copied, as sizing lists the whole folder.
-        val sizing = backup.pending.value == 0
-        val (name, lost) = withContext(Dispatchers.IO) {
-            try {
-                if (sizing) backupSize = folder?.let { backup.size(it) }
-                folder?.let { backup.folderName(it) } to null
-            } catch (e: FolderLostException) {
-                backup.label(folder!!) to "Can't reach the backup folder any more; pick it again. (${e.message})"
-            }
+        // Publish errors and cleared folder immediately so slow remote sizing never displays "Up to date" over a failure.
+        backupError = error
+        if (folder == null) {
+            backupFolder = null
+            backupSize = null
+            return
         }
-        backupFolder = name
-        backupError = lost ?: error
+        // Sized only once every change is copied without error, as sizing lists the whole folder.
+        val sizing = backup.pending.value == 0 && error == null
+        backupRefreshJob = scope.launch {
+            val (name, lost, size) = withContext(Dispatchers.IO) {
+                try {
+                    val measured = if (sizing) backup.size(folder) else null
+                    Triple(backup.folderName(folder), null, measured)
+                } catch (e: FolderLostException) {
+                    Triple(backup.label(folder), "Can't reach the backup folder any more; pick it again. (${e.message})", null)
+                } catch (e: IOException) {
+                    Triple(backup.label(folder), error ?: "Couldn't read the backup folder: ${e.message}", null)
+                }
+            }
+            if (sizing && lost == null) backupSize = size
+            backupFolder = name
+            backupError = lost ?: backup.state.value.error
+        }
+    }
+
+    /** Opens the recording screen set up and waiting for Start, and the peripherals, which show it too. */
+    fun getReady() {
+        tracker.setReady(true)
+        peripherals.forEach { it.started() }
     }
 
     /** Starts the run, and tells the peripherals, which show it. */
@@ -711,16 +807,10 @@ class AppState(
 
     /** Saves the run and opens it, to add notes or delete it. */
     fun stop() {
-        val startedAt = tracker.recording.value?.startedAtMs ?: return
-        scope.launch {
-            tracker.stop()
-            refreshHistory()
-            openRun = history.firstOrNull { it.startMs >= startedAt }
-            askDistanceFor = openRun?.takeIf { store.get().asksDistance(it.activity) }?.file
-        }
+        if (tracker.recording.value == null) return
+        scope.launch { tracker.stop() }
     }
 
-    /** Offers a saved run's GPX (each part's, for a ski day) to other apps (Strava, Files...). */
     /** The activity a pick of attachments is for. */
     private var attachTo: RunSummary? = null
     /** Bumped when an activity's attachments change, so they're listed again. */
@@ -792,7 +882,22 @@ class AppState(
         attachmentsVersion++
     }
 
+    /** Offers a saved run's GPX (each part's, for a ski day) to other apps (Strava, Files...). */
     fun shareRun(run: RunSummary) = platform.share(run.title, run.parts.map { Path(runs.dir, it) })
+
+    /**
+     * [run]'s map picture, at least [minPx] on its shorter side where it's that big; null without positions. It's drawn
+     * the first time and kept beside its attachments once every tile was there for it; a later map style leaves it as drawn.
+     */
+    suspend fun mapPicture(run: RunSummary, minPx: Int): ImageBitmap? = withContext(Dispatchers.IO) {
+        runs.mapPicture(run.file, run.parts.size)?.let { return@withContext decodeImage(it, minPx) }
+        val d = loadDetail(run)
+        val settings = store.get()
+        val ski = settings.isSki(run.activity)
+        val drawn = drawMapPicture(tiles, settings, d.samples, ski, if (ski) d.skiRuns else emptyList()) ?: return@withContext null
+        if (drawn.complete) runs.saveMapPicture(run.file, run.parts.size, pngOf(drawn.argb, MAP_PX_W, MAP_PX_H))
+        imageOf(drawn.argb, MAP_PX_W, MAP_PX_H)
+    }
 
     /** A ski day's parts are analyzed as one track, the time between them a pause. */
     suspend fun loadDetail(run: RunSummary): ActivityDetail = withContext(Dispatchers.IO) {

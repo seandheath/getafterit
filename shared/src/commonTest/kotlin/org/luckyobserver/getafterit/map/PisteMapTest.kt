@@ -133,4 +133,30 @@ class PisteMapStoreTest {
         assertEquals(emptyList(), maps.all())
         assertEquals(listOf("Old.txt", "New.txt"), deleted)
     }
+
+    @Test fun widerPadReloadsCachedRegionInsteadOfDroppingBorderLines() {
+        val z = 9
+        val p = worldPixel(46.0, 7.0, z)
+        val x = (p.x / TILE).toInt()
+        val y = (p.y / TILE).toInt()
+        // Place a line just east of tile (x, y) at zoom 9 (about 2 px outside its right edge).
+        val borderX = (x + 1) * TILE + 2.0
+        val n = (1 shl z) * TILE.toDouble()
+        val lon = borderX / n * 360.0 - 180.0
+        val borderRun = listOf(LatLon(46.0, lon), LatLon(46.001, lon + 0.001))
+        maps.import("Border", sequenceOf(Piste(0x2E9E3E, borderRun)))
+        // Querying with pad=0 caches the region first; a wider pad must reload and include the border line.
+        assertEquals(emptyList(), maps.lines(z, x, y, 0.0))
+        assertEquals(listOf(0x2E9E3E), maps.lines(z, x, y, 5.0).map { it.rgb })
+    }
+
+    @Test fun renameKeepingSameFilenameSkipsBackupDelete() {
+        maps.import("A/B", sequenceOf(Piste(0x2E9E3E, run)))
+        saved.clear()
+        deleted.clear()
+        maps.rename("A/B", "A:B")
+        assertEquals(listOf("A:B"), maps.all().map { it.name })
+        assertEquals(emptyList(), deleted)
+        assertEquals(listOf("A_B.txt"), saved)
+    }
 }

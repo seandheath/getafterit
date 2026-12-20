@@ -38,4 +38,14 @@ class MapMathTest {
         assertEquals(0xC8C8C8, rgb[1 * 4 + 2]) // tile 1/0 missing
         assertEquals(0x0000FF, rgb[3])        // line
     }
+
+    @Test fun clipsExtremeSegments() {
+        // A segment spanning 20 million pixels across the viewport clips cleanly and draws the centre line.
+        val clipped = composeView(
+            World(100.0, 100.0), 0.0, 10, 10, emptyMap(),
+            listOf(Line(listOf(World(-10_000_000.0, 100.0), World(10_000_000.0, 100.0)), 0x00FF00, 1)),
+        )
+        assertEquals(0x00FF00, clipped[5 * 10 + 5])
+        assertEquals(0xC8C8C8, clipped[0])
+    }
 }

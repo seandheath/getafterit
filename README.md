@@ -25,11 +25,16 @@ recording and shows a live map. No account and no cloud: everything stays on you
   - **Workout**: heart rate and time; the phone records heart rate at the place you started.
   - **Ski**: a GPS track split into runs and lifts, with runs, vertical, downhill distance and top
     speed, over a map of the pistes. See [Skiing](#skiing).
-- **The phone holds the recording.** Starting, pausing, resuming and bookmarking need it: while the
-  watch can't reach it they show "Watch disconnected" and change nothing. Stopping asks first; confirmed,
-  the watch stops, and the phone, which records on meanwhile, stops at that moment once they reconnect.
-  While apart, or with the watch app closed (a background worker takes over), the watch keeps heart
-  rate and fills the phone's gaps with it when they reconnect.
+- **Get ready, then Start.** On the Start tab set up the activity, route and timer, then tap **Get ready**:
+  the recording screen waits for **Start**, and the watch opens on the same activity, timer and all, waiting
+  for a held Select. **Change setup** goes back.
+- **The phone holds the recording**, but the watch can start and carry on without it: laps, bookmarks,
+  pauses and resumes it can't send are kept with their times, the workout timer runs on the watch, and
+  when they reconnect the phone records the run from the watch's start and places each at the moment it
+  was pressed. A run started and stopped wholly away from the phone is saved from the watch's copy. Stopping
+  asks first; confirmed, the watch stops, and the phone, which records on meanwhile, stops at that moment
+  once they reconnect. While apart, or with the watch app closed (a background worker takes over), the
+  watch keeps heart rate and fills the phone's gaps with it when they reconnect.
 - **Recording** on the phone: distance, moving time, current and average pace, and
   climb (from the barometer when the phone has one). Hold Select to pause; auto-pause when you stop
   is set per activity. Press Select, or tap Bookmark on the phone, to bookmark a moment; double press
@@ -115,7 +120,7 @@ The phone connects to the strap and passes its readings to the watch. If the str
 30 seconds the watch falls back to its wrist sensor. Next to the heart on the watch, a watch icon
 means the reading is from the wrist and a Bluetooth symbol means it is from the strap.
 
-<table><tr><td align="center" valign="top"><img src="docs/screenshots/phone-settings-strap.png" width="200" alt="The strap and the Pebble"><br><sub>The strap and the Pebble</sub></td></tr></table>
+<table><tr><td align="center" valign="top"><img src="docs/screenshots/phone-settings-strap.png" width="200" alt="The heart rate strap"><br><sub>The heart rate strap</sub></td></tr></table>
 
 ### Activities
 
@@ -260,9 +265,6 @@ are left out, as distance for workouts. Below them:
   for runs and rides, the **farthest in a time** (1 minute to 2 hours) as a curve. Tap one to open its activity.
 - **Heart rate zones**: the period's time in each zone, using the current zones.
 - **Consistency**: streaks of days and weeks, the longest break, and which weekdays and hours you're out.
-- **Training**: weekly load (heart rate zone minutes, or the effort you rated a workout × its minutes),
-  fitness and fatigue if you turn them on, efficiency on steady easy activities, heart rate drift on an
-  hour or more, and heart rate at a pace band by month. These are rough, personal trends, not verdicts.
 
 <table><tr><td align="center" valign="top"><img src="docs/screenshots/phone-stats.png" width="200" alt="Stats: a month of runs against the month before"><br><sub>Stats: a month of runs against the one before</sub></td><td align="center" valign="top"><img src="docs/screenshots/phone-history.png" width="200" alt="History: totals, weekly distance and records"><br><sub>History: totals, weekly distance and records</sub></td><td align="center" valign="top"><img src="docs/screenshots/phone-activity.png" width="200" alt="A finished run: map, elevation, pace and heart rate"><br><sub>A finished run: map, elevation, pace and heart rate</sub></td></tr></table>
 

@@ -5,11 +5,13 @@ import kotlinx.io.buffered
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.readByteArray
+import org.luckyobserver.getafterit.delete
 import org.luckyobserver.getafterit.exists
 import org.luckyobserver.getafterit.mkdirs
 import org.luckyobserver.getafterit.settings.Kind
 import org.luckyobserver.getafterit.settings.Settings
 import org.luckyobserver.getafterit.settings.TILES_OFFLINE
+import kotlin.random.Random
 
 private const val OPENSNOWMAP_URL = "https://tiles.opensnowmap.org/pistes/{z}/{x}/{y}.png"
 private const val PISTE_WIDTH = 3
@@ -90,23 +92,35 @@ class TileStore(private val cacheDir: Path, private val platform: TilePlatform, 
         // Cached per tile URL so switching providers never mixes their tiles.
         val provider = urlTemplate.hashCode().toUInt().toString(16)
         val file = Path(cacheDir, "tiles/$provider/$z/$x/$y.png")
-        if (!file.exists()) {
+        if (file.exists()) {
             try {
-                fetch(urlTemplate.replace("{z}", "$z").replace("{x}", "$x").replace("{y}", "$y"), file)
-            } catch (e: IOException) {
-                // Usually no signal on the trail; the tile is drawn grey.
-                return null
+                return platform.decode(SystemFileSystem.source(file).buffered().use { it.readByteArray() })
+            } catch (_: IOException) {
+                // Evict corrupt cached PNGs so a fresh download can replace them.
+                file.delete()
             }
         }
-        return platform.decode(SystemFileSystem.source(file).buffered().use { it.readByteArray() })
+        return try {
+            val url = urlTemplate.replace("{z}", "$z").replace("{x}", "$x").replace("{y}", "$y")
+            val bytes = platform.download(url)
+            val pixels = platform.decode(bytes)
+            writeCache(file, bytes)
+            pixels
+        } catch (_: IOException) {
+            // Usually no signal on the trail or a non-image response; the tile is drawn grey.
+            null
+        }
     }
 
-    private fun fetch(url: String, file: Path) {
-        val bytes = platform.download(url)
+    private fun writeCache(file: Path, bytes: ByteArray) {
         file.parent!!.mkdirs()
-        // Written aside first so an interrupted download never looks cached.
-        val tmp = Path("$file.part")
-        SystemFileSystem.sink(tmp).buffered().use { it.write(bytes) }
-        SystemFileSystem.atomicMove(tmp, file)
+        // Unique temp file per fetch so concurrent downloads never collide on one .part file.
+        val tmp = Path("$file.${Random.nextLong().toULong().toString(16)}.part")
+        try {
+            SystemFileSystem.sink(tmp).buffered().use { it.write(bytes) }
+            SystemFileSystem.atomicMove(tmp, file)
+        } finally {
+            tmp.delete()
+        }
     }
 }

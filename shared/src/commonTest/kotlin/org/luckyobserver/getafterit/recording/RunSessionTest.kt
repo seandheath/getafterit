@@ -50,6 +50,32 @@ class RunSessionTest {
         assertEquals(80_000, after.activeMs(510_000))
     }
 
+    @Test fun aPauseMadeEarlierCountsFromWhenItWasMade() {
+        val run = RunSession(file).apply { start(0) }
+        // Learned of at 100 s: paused at 30 s and resumed at 50 s.
+        run.setPaused(true, 30_000)
+        run.setPaused(false, 50_000)
+        assertEquals(80_000, run.activeMs(100_000))
+        // A resume before its pause counts no pause, rather than taking time off.
+        run.setPaused(true, 90_000)
+        run.setPaused(false, 85_000)
+        assertEquals(80_000, run.activeMs(100_000))
+    }
+
+    @Test fun aPauseLearnedLateJoinsThoseItOverlapsAndMapsActiveTimeBothWays() {
+        val run = RunSession(file).apply { start(0) }
+        run.setPaused(true, 40_000)
+        run.setPaused(false, 60_000)
+        // The watch paused from 30 s to 50 s, overlapping the phone's own pause from 40 s.
+        run.setPaused(true, 30_000)
+        run.setPaused(false, 50_000)
+        assertEquals(70_000, run.activeMs(100_000))
+        assertEquals(30_000, run.activeAt(45_000))
+        assertEquals(30_000, run.activeAt(30_000))
+        assertEquals(65_000, run.wallAt(35_000))
+        assertEquals(70_000, RunSession(file).activeMs(100_000), "the pauses outlive the process")
+    }
+
     @Test fun aNewRunStartsUnpaused() {
         val s = RunSession(file)
         s.start(1L)

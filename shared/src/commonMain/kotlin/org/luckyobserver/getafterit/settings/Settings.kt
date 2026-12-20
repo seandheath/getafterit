@@ -6,7 +6,9 @@ import kotlinx.datetime.todayIn
 import kotlinx.datetime.yearsUntil
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
-import org.luckyobserver.getafterit.metrics.EffortSet
+import org.luckyobserver.getafterit.metrics.Efforts
+import org.luckyobserver.getafterit.metrics.STANDARD_EFFORTS
+import org.luckyobserver.getafterit.metrics.defaultEfforts
 import org.luckyobserver.getafterit.metrics.LivePace
 import org.luckyobserver.getafterit.metrics.PaceFilter
 import kotlin.time.Clock
@@ -23,11 +25,13 @@ enum class Kind { GPS, WORKOUT, SKI }
 /** A stat a phone screen can show while recording, on the activity [kinds] it suits. */
 enum class PhoneStat(val label: String, val kinds: Set<Kind>) {
     TIME("Time", Kind.entries.toSet()),
+    ELAPSED("Elapsed time", Kind.entries.toSet()),
     CLOCK("Clock", Kind.entries.toSet()),
     MOVING_TIME("Moving time", setOf(Kind.GPS, Kind.SKI)),
     DISTANCE("Distance", setOf(Kind.GPS, Kind.SKI)),
     PACE("Pace", setOf(Kind.GPS)),
     AVG_PACE("Average pace", setOf(Kind.GPS)),
+    AVG_SPEED("Average speed", setOf(Kind.GPS)),
     SPEED("Speed", setOf(Kind.GPS, Kind.SKI)),
     CLIMB("Climb", setOf(Kind.GPS, Kind.SKI)),
     DESCENT("Descent", setOf(Kind.GPS, Kind.SKI)),
@@ -75,8 +79,6 @@ enum class PhoneStat(val label: String, val kinds: Set<Kind>) {
     EMPTY("Empty", Kind.entries.toSet()),
 }
 
-const val PACE_BAND_WIDTH_S = 30
-val PACE_BAND_SKM = 120..900
 
 /** How a workout's timer runs its rounds. */
 enum class TimerMode(val label: String) {
@@ -105,8 +107,8 @@ data class StatsGroup(val name: String, val types: List<String>)
 enum class SummaryStat(val label: String, val kinds: Set<Kind>) {
     DISTANCE("Distance", setOf(Kind.GPS)),
     MOVING_TIME("Moving time", setOf(Kind.GPS, Kind.SKI)),
-    TIME("Time", setOf(Kind.WORKOUT)),
-    ELAPSED("Elapsed", setOf(Kind.GPS, Kind.SKI)),
+    TIME("Time", Kind.entries.toSet()),
+    ELAPSED("Elapsed", Kind.entries.toSet()),
     STOPPED("Stopped", setOf(Kind.GPS)),
     AVG_PACE("Average pace", setOf(Kind.GPS)),
     AVG_SPEED("Average speed", setOf(Kind.GPS)),
@@ -128,25 +130,101 @@ enum class SummaryStat(val label: String, val kinds: Set<Kind>) {
     LIFTS("Lifts", setOf(Kind.SKI)),
 }
 
-/** The summary a new activity of [kind] starts with. */
+/** The summary a new activity of [kind] starts with, Run's for GPS; its first three are also History's row. */
 fun defaultSummary(kind: Kind): List<SummaryStat> = when (kind) {
-    Kind.GPS -> listOf(SummaryStat.DISTANCE, SummaryStat.MOVING_TIME, SummaryStat.AVG_PACE, SummaryStat.AVG_SPEED, SummaryStat.CLIMB, SummaryStat.AVG_HR)
-    Kind.WORKOUT -> listOf(SummaryStat.TIME, SummaryStat.AVG_HR, SummaryStat.MAX_HR)
-    Kind.SKI -> listOf(SummaryStat.RUNS, SummaryStat.VERTICAL, SummaryStat.TOP_SPEED, SummaryStat.DOWNHILL, SummaryStat.ON_RUNS, SummaryStat.ON_LIFTS)
+    Kind.GPS -> listOf(SummaryStat.DISTANCE, SummaryStat.MOVING_TIME, SummaryStat.AVG_PACE, SummaryStat.AVG_HR, SummaryStat.CLIMB,
+        SummaryStat.MAX_HR, SummaryStat.ELAPSED)
+    Kind.WORKOUT -> listOf(SummaryStat.TIME, SummaryStat.AVG_HR, SummaryStat.MAX_HR, SummaryStat.ELAPSED)
+    Kind.SKI -> listOf(SummaryStat.RUNS, SummaryStat.VERTICAL, SummaryStat.TOP_SPEED, SummaryStat.DOWNHILL, SummaryStat.ON_RUNS,
+        SummaryStat.ON_LIFTS, SummaryStat.AVG_HR)
 }
 
-/** Stats on one phone screen: the big one, then the four below it. */
-const val PHONE_SCREEN_STATS = 5
+/** A section of a finished activity's page, below its map and summary; each shows only when it has something. */
+enum class ActivitySection(val label: String) {
+    RECORDS("Records set"),
+    NOTES("Notes"),
+    EFFORT("Effort rating"),
+    SPLITS("Splits"),
+    LAPS("Laps and rounds"),
+    RUNS("Ski runs and lifts"),
+    CHARTS("Charts"),
+    ZONES("Heart rate zones"),
+    CLIMBING("Climbing"),
+    CLIMBS("Climbs"),
+    BOOKMARKS("Bookmarks"),
+    PAUSES("Pauses"),
+    ATTACHMENTS("Photos and files"),
+}
 
-/** The phone screens a new activity of [kind] starts with. */
-fun defaultPhoneScreens(kind: Kind): List<List<PhoneStat>> = when (kind) {
+/** A section of the Stats screen, below its totals and chart; each shows only when it has something. */
+enum class StatsSection(val label: String) {
+    RECORDS("Records"),
+    BEST_EFFORTS("Best efforts"),
+    AREAS("Ski areas"),
+    YEAR_OVER_YEAR("Year over year"),
+    CONSISTENCY("Consistency"),
+    FARTHEST("Farthest in a time"),
+    ZONES("Heart rate zones"),
+    PACE_AT_HR("Pace at a heart rate"),
+}
+
+/** Stats on one phone screen: the big one, then three rows of two. */
+const val PHONE_SCREEN_STATS = 7
+
+/** When a screen shows: always, or only while following a route, or only without one. */
+enum class RouteShow(val label: String) {
+    ALWAYS("Always"), WITH_ROUTE("Only with a route"), WITHOUT_ROUTE("Only without a route");
+
+    fun shows(routed: Boolean) = when (this) {
+        ALWAYS -> true
+        WITH_ROUTE -> routed
+        WITHOUT_ROUTE -> !routed
+    }
+}
+
+/** A recording screen on the phone: its [stats], the big one first, when it [show]s, and whether it fills the screen in place of the map. */
+@Serializable
+data class PhoneScreen(val stats: List<PhoneStat>, val show: RouteShow = RouteShow.ALWAYS, val statsOnly: Boolean = false)
+
+private fun screen(vararg stats: PhoneStat, show: RouteShow = RouteShow.ALWAYS, statsOnly: Boolean = false) = PhoneScreen(stats.toList(), show, statsOnly)
+
+private val GPS_ROUTE_SCREEN = screen(
+    PhoneStat.TO_GO, PhoneStat.LAP_TO_GO, PhoneStat.LAP_ETA, PhoneStat.CLIMB_TO_GO, PhoneStat.DAYLIGHT, PhoneStat.TIME,
+    PhoneStat.DISTANCE, show = RouteShow.WITH_ROUTE,
+)
+
+/** The phone screens a new activity of [kind] starts with; Run's for GPS. */
+fun defaultPhoneScreens(kind: Kind): List<PhoneScreen> = when (kind) {
     Kind.GPS -> listOf(
-        listOf(PhoneStat.TIME, PhoneStat.DISTANCE, PhoneStat.PACE, PhoneStat.CLIMB, PhoneStat.HEART_RATE),
-        listOf(PhoneStat.TO_GO, PhoneStat.LAP, PhoneStat.LAP_TO_GO, PhoneStat.MOVING_TIME, PhoneStat.AVG_PACE),
+        screen(PhoneStat.TIME, PhoneStat.DISTANCE, PhoneStat.PACE, PhoneStat.AVG_PACE, PhoneStat.HEART_RATE, PhoneStat.AVG_HR, PhoneStat.CLIMB),
+        screen(PhoneStat.LAP_TIME, PhoneStat.LAP, PhoneStat.LAP_DISTANCE, PhoneStat.LAP_PACE, PhoneStat.LAST_LAP_TIME,
+            PhoneStat.LAST_LAP_PACE, PhoneStat.SPLIT_TIME, statsOnly = true),
+        GPS_ROUTE_SCREEN,
     )
-    Kind.WORKOUT -> listOf(listOf(PhoneStat.TIME, PhoneStat.HEART_RATE, PhoneStat.AVG_HR, PhoneStat.EMPTY, PhoneStat.EMPTY))
-    Kind.SKI -> listOf(listOf(PhoneStat.SPEED, PhoneStat.RUNS, PhoneStat.VERTICAL, PhoneStat.TOP_SPEED, PhoneStat.DOWNHILL))
+    // The timer's card shows the round's time, which is the lap's.
+    Kind.WORKOUT -> listOf(screen(PhoneStat.TIME, PhoneStat.HEART_RATE, PhoneStat.AVG_HR, PhoneStat.LAP, PhoneStat.CLOCK,
+        PhoneStat.LAST_LAP_TIME, PhoneStat.ZONE_NOW))
+    Kind.SKI -> listOf(
+        screen(PhoneStat.VERTICAL, PhoneStat.RUNS, PhoneStat.TOP_SPEED, PhoneStat.SPEED, PhoneStat.TIME, PhoneStat.DOWNHILL, PhoneStat.AVG_HR),
+        screen(PhoneStat.LAST_RUN_VERTICAL, PhoneStat.LAST_RUN_TIME, PhoneStat.LAST_RUN_TOP_SPEED, PhoneStat.LAST_RUN_SPEED,
+            PhoneStat.LAST_RUN_DISTANCE, PhoneStat.AVG_VERTICAL, PhoneStat.LONGEST_RUN, statsOnly = true),
+    )
 }
+
+private val HIKE_SCREENS = listOf(
+    screen(PhoneStat.TIME, PhoneStat.DISTANCE, PhoneStat.CLIMB, PhoneStat.PACE, PhoneStat.HEART_RATE, PhoneStat.DESCENT, PhoneStat.DAYLIGHT),
+    screen(PhoneStat.TO_GO, PhoneStat.CLIMB_TO_GO, PhoneStat.DAYLIGHT, PhoneStat.DESCENT, PhoneStat.AVG_PACE, PhoneStat.TIME,
+        PhoneStat.DISTANCE, show = RouteShow.WITH_ROUTE),
+    defaultPhoneScreens(Kind.GPS)[1],
+)
+
+private val BIKE_SCREENS = listOf(
+    screen(PhoneStat.SPEED, PhoneStat.DISTANCE, PhoneStat.TIME, PhoneStat.CLIMB, PhoneStat.HEART_RATE, PhoneStat.AVG_SPEED, PhoneStat.MAX_SPEED),
+    screen(PhoneStat.AVG_SPEED, PhoneStat.MAX_SPEED, PhoneStat.MOVING_TIME, PhoneStat.ELAPSED, PhoneStat.DESCENT, PhoneStat.AVG_HR, PhoneStat.CLOCK),
+    screen(PhoneStat.LAP_TIME, PhoneStat.LAP, PhoneStat.LAP_DISTANCE, PhoneStat.LAP_SPEED, PhoneStat.LAST_LAP_TIME,
+        PhoneStat.LAST_LAP_SPEED, PhoneStat.SPLIT_TIME, statsOnly = true),
+    GPS_ROUTE_SCREEN,
+)
 
 /** Swatches for activity colors, as ARGB. */
 val ACTIVITY_PALETTE = listOf(
@@ -174,26 +252,32 @@ data class Activity(
     val stopMps: Double = LivePace.STOP_MPS,
     val stopDistM: Double = LivePace.STOP_DIST_M,
     /** What the recording screen shows, a screen at a time, swiped between. */
-    val phoneScreens: List<List<PhoneStat>> = defaultPhoneScreens(kind),
+    val screens: List<PhoneScreen> = defaultPhoneScreens(kind),
     /** What the finished activity's summary shows, in order. */
     val summary: List<SummaryStat> = defaultSummary(kind),
-    /** The best efforts Stats lists for this type; GPS only. */
-    val efforts: EffortSet = EffortSet.NONE,
     /** A workout asks for the distance covered when it stops, as on a treadmill. */
     val askDistance: Boolean = false,
+    /** The starter activity this one comes from, by its id, whose defaults the watch gives it. */
+    val base: String = id,
+    /** The name of the activity this one was copied from, whose watch settings the watch copies for it. */
+    val copiedFrom: String? = null,
+    /** The best efforts Stats lists for this type; GPS only. */
+    val bestEfforts: Efforts = defaultEfforts(base),
+    /** The sections its finished activities show, in order; the rest are hidden. */
+    val sections: List<ActivitySection> = ActivitySection.entries,
 )
 
 val STARTER_ACTIVITIES = listOf(
-    Activity("Run", "Run", ACTIVITY_PALETTE[0], efforts = EffortSet.RUN),
-    Activity("Hike", "Hike", ACTIVITY_PALETTE[1], efforts = EffortSet.HIKE, summary = listOf(
-        SummaryStat.DISTANCE, SummaryStat.MOVING_TIME, SummaryStat.AVG_PACE, SummaryStat.CLIMB, SummaryStat.DESCENT,
-        SummaryStat.MAX_ELEVATION, SummaryStat.AVG_SPEED, SummaryStat.ELAPSED, SummaryStat.AVG_HR,
+    Activity("Run", "Run", ACTIVITY_PALETTE[0]),
+    Activity("Hike", "Hike", ACTIVITY_PALETTE[1], screens = HIKE_SCREENS, summary = listOf(
+        SummaryStat.DISTANCE, SummaryStat.MOVING_TIME, SummaryStat.CLIMB, SummaryStat.DESCENT, SummaryStat.MAX_ELEVATION,
+        SummaryStat.AVG_PACE, SummaryStat.AVG_HR, SummaryStat.MAX_HR, SummaryStat.ELAPSED,
     )),
-    Activity("Bike", "Bike", ACTIVITY_PALETTE[4], topSpeedMps = PaceFilter.FAST_MAX_SPEED_MPS.toDouble(), efforts = EffortSet.BIKE, summary = listOf(
-        SummaryStat.AVG_SPEED, SummaryStat.DISTANCE, SummaryStat.MOVING_TIME, SummaryStat.MAX_SPEED, SummaryStat.CLIMB,
-        SummaryStat.STOPPED, SummaryStat.AVG_SPEED_STOPS, SummaryStat.AVG_PACE, SummaryStat.AVG_HR,
+    Activity("Bike", "Bike", ACTIVITY_PALETTE[4], topSpeedMps = PaceFilter.FAST_MAX_SPEED_MPS.toDouble(), screens = BIKE_SCREENS, summary = listOf(
+        SummaryStat.DISTANCE, SummaryStat.MOVING_TIME, SummaryStat.AVG_SPEED, SummaryStat.CLIMB, SummaryStat.MAX_SPEED,
+        SummaryStat.AVG_HR, SummaryStat.MAX_HR, SummaryStat.ELAPSED,
     )),
-    Activity("Walk", "Walk", ACTIVITY_PALETTE[5], efforts = EffortSet.WALK),
+    Activity("Walk", "Walk", ACTIVITY_PALETTE[5]),
     Activity("Workout", "Workout", ACTIVITY_PALETTE[3], kind = Kind.WORKOUT),
     // Standing in a lift line is stopped.
     Activity("Ski", "Ski", ACTIVITY_PALETTE[8], kind = Kind.SKI, autoPauseMps = PaceFilter.STOPPED_MPS),
@@ -212,6 +296,8 @@ val STOP_HOLD_MS = 100..10_000
 
 /** Maffetone's adjustments to 180 − age, for how training and health have gone. */
 val MAF_ADJUSTMENTS = listOf(-10, -5, 0, 5)
+/** How long Bookmark waits for a note, in s; 0 waits for one. */
+val BOOKMARK_NOTE_S = listOf(0, 3, 5, 10, 15)
 
 const val HR_ZONES = 5
 
@@ -258,6 +344,8 @@ data class Settings(
     val clock24h: Boolean = false,
     /** Milliseconds to hold Stop, on the phone and the watch, before an activity stops. */
     val stopHoldMs: Int = 2000,
+    /** Milliseconds to hold Lap or Bookmark on the phone to undo the last one. */
+    val undoHoldMs: Int = 2000,
     /** Ask GitHub for a newer release when the app opens. */
     val updateCheck: Boolean = true,
     /** The ISO number of the day weeks start on (1 Monday to 7 Sunday), or null for the phone's. */
@@ -266,12 +354,10 @@ data class Settings(
     val skiSeasonMonth: Int = 7,
     /** Named sets of activity types of one kind, each a scope on Stats. */
     val statsGroups: List<StatsGroup> = emptyList(),
+    /** The Stats screen's sections, in order; the rest are hidden. */
+    val statsSections: List<StatsSection> = StatsSection.entries,
     /** Ski areas renamed, by [org.luckyobserver.getafterit.metrics.AreaDays.key]. */
     val areaNames: Map<String, String> = emptyMap(),
-    /** Whether Stats' Training section shows fitness and fatigue. */
-    val showFitness: Boolean = false,
-    /** Where the pace band Stats shows heart rate at starts, in s/km; it's [PACE_BAND_WIDTH_S] wide. */
-    val paceBandSKm: Int = 330,
 ) {
     val current: Activity get() = activity?.let { id -> activities.first { it.id == id } } ?: activities.first()
 
@@ -294,7 +380,12 @@ data class Settings(
     )
 
     /** The best efforts shown for a type: its activity's, none for types with no activity (imports). */
-    fun effortsOf(type: String): EffortSet = find(type)?.efforts ?: EffortSet.NONE
+    fun effortsOf(type: String): Efforts = find(type)?.bestEfforts ?: Efforts.NONE
+
+    fun sectionsOf(type: String): List<ActivitySection> = find(type)?.sections ?: ActivitySection.entries
+
+    /** What summaries look for: the standard efforts and every activity's own. */
+    val effortsLookedFor: Efforts get() = activities.fold(STANDARD_EFFORTS) { all, a -> all + a.bestEfforts }
 
     /** The speed a type moves at or above: its activity's auto-pause speed, none for types with no activity (imports). */
     fun stoppedMpsOf(type: String): Double = find(type)?.autoPauseMps ?: PaceFilter.NEVER_STOPPED_MPS
@@ -348,22 +439,29 @@ data class Settings(
         !zonesFromAge && maxHr !in 100..250 -> "Max heart rate must be 100-250."
         zonesFromAge && (birthDate == null || birthDate > today) -> "Enter your birth date for heart rate zones from age."
         stopHoldMs !in STOP_HOLD_MS -> "Hold to stop must be ${STOP_HOLD_MS.first}-${STOP_HOLD_MS.last} ms."
+        undoHoldMs !in STOP_HOLD_MS -> "Hold to undo must be ${STOP_HOLD_MS.first}-${STOP_HOLD_MS.last} ms."
         mafAdjustment !in MAF_ADJUSTMENTS -> "The MAF adjustment must be one of ${MAF_ADJUSTMENTS.joinToString()}."
         maxHrOn(today) !in 100..250 -> "Max heart rate from age must be 100-250; check the birth date."
+        zoneMethod == ZoneMethod.BPM && zoneBpm.size != HR_ZONES -> "There must be $HR_ZONES heart rate zones."
+        (zoneMethod == ZoneMethod.PERCENT || zoneMethod == ZoneMethod.AGE) && zonePercents.size != HR_ZONES -> "There must be $HR_ZONES heart rate zones."
         zoneStarts(today).zipWithNext().any { (a, b) -> b <= a } -> "Each heart rate zone must start higher than the one before."
         zoneStarts(today).first() < 30 -> "Zone 1 must start at 30 bpm or more."
         zoneStarts(today).last() >= maxHrOn(today) -> "Zone 5 must start below max heart rate."
         weekStart != null && weekStart !in 1..7 -> "Weeks must start on a day 1-7."
         skiSeasonMonth !in 1..12 -> "Ski seasons must start in a month 1-12."
-        paceBandSKm !in PACE_BAND_SKM -> "The pace band must start at ${PACE_BAND_SKM.first}-${PACE_BAND_SKM.last} s/km."
+        bookmarkNoteS !in BOOKMARK_NOTE_S -> "Bookmark note must wait one of ${BOOKMARK_NOTE_S.joinToString()} s."
+        tileSource !in TILE_SOURCE_NAMES.indices -> "Pick a map tile source."
         statsGroups.any { it.name.isBlank() || it.types.isEmpty() } -> "Every stats group needs a name and a type."
         statsGroups.any { g -> g.types.map(::kindOf).toSet().size > 1 } -> "A stats group's types must be of one kind."
+        activities.isEmpty() -> "There must be at least one activity."
+        activity != null && activities.none { it.id == activity } -> "The picked activity doesn't exist."
         activities.any { it.name.isBlank() } -> "Every activity needs a name."
         activities.map { it.name.trim().lowercase() }.toSet().size != activities.size -> "Two activities have the same name."
         activities.map { it.id }.toSet().size != activities.size -> "Two activities have the same id."
-        activities.any { it.phoneScreens.isEmpty() } -> "Every activity needs a phone screen."
-        activities.any { a -> a.phoneScreens.any { it.size != PHONE_SCREEN_STATS } } -> "Each phone screen has $PHONE_SCREEN_STATS stats."
-        activities.any { a -> a.phoneScreens.flatten().any { a.kind !in it.kinds } } -> "A phone screen shows a stat its activity doesn't have."
+        activities.any { a -> listOf(true, false).any { routed -> a.screens.none { it.show.shows(routed) } } } ->
+            "Every activity needs a phone screen with a route and one without."
+        activities.any { a -> a.screens.any { it.stats.size != PHONE_SCREEN_STATS } } -> "Each phone screen has $PHONE_SCREEN_STATS stats."
+        activities.any { a -> a.screens.flatMap { it.stats }.any { a.kind !in it.kinds } } -> "A phone screen shows a stat its activity doesn't have."
         activities.any { it.summary.isEmpty() } -> "Every activity's summary needs a stat."
         activities.any { a -> a.summary.any { a.kind !in it.kinds } } -> "A summary shows a stat its activity doesn't have."
         tileSource == TILES_CUSTOM &&

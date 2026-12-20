@@ -1,9 +1,11 @@
 package org.luckyobserver.getafterit.map
 
 import kotlinx.io.IOException
+import kotlinx.io.buffered
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.files.SystemTemporaryDirectory
+import kotlinx.io.writeString
 import org.luckyobserver.getafterit.course.LatLon
 import org.luckyobserver.getafterit.settings.Activity
 import org.luckyobserver.getafterit.settings.Kind
@@ -39,7 +41,12 @@ class TileStoreTest {
             return url.encodeToByteArray()
         }
         // Each "PNG" is its URL; a tile of one grey level stands for it.
-        override fun decode(png: ByteArray) = IntArray(TILE * TILE) { if ("opensnowmap" in png.decodeToString()) 0 else WHITE }
+        var badPayload = false
+        override fun decode(png: ByteArray): IntArray {
+            val text = png.decodeToString()
+            if (text == "corrupt" || badPayload) throw IOException("not a png")
+            return IntArray(TILE * TILE) { if ("opensnowmap" in text) 0 else WHITE }
+        }
         override fun renderOffline(z: Int, x: Int, y: Int) = offline ?: throw IOException("can't render")
         var covers = true
         override fun offlineCovers(z: Int, x: Int, y: Int) = covers
@@ -100,5 +107,24 @@ class TileStoreTest {
         val px = drawn[((p.y - y * TILE).toInt()) * TILE + (p.x - x * TILE).toInt()]
         assertEquals(0x2E9E3E, px and 0xFFFFFF)
         assertEquals(1, platform.downloads.count { "opensnowmap" in it }, "the trail map replaces OpenSnowMap")
+    }
+
+    @Test fun corruptCachedTileIsEvictedAndRefetched() {
+        val s = Settings()
+        val provider = s.tileUrl.hashCode().toUInt().toString(16)
+        val cached = Path(dir, "cache/tiles/$provider/14/5/6.png")
+        SystemFileSystem.createDirectories(cached.parent!!)
+        SystemFileSystem.sink(cached).buffered().use { it.writeString("corrupt") }
+        assertEquals(WHITE, store.tile(s, 14, 5, 6, pistes = false)!![0])
+        assertEquals(listOf("https://tile.openstreetmap.org/14/5/6.png"), platform.downloads)
+    }
+
+    @Test fun undecodableDownloadReturnsNullWithoutCaching() {
+        val s = Settings()
+        platform.badPayload = true
+        assertNull(store.tile(s, 14, 7, 8, pistes = false))
+        platform.badPayload = false
+        assertEquals(WHITE, store.tile(s, 14, 7, 8, pistes = false)!![0])
+        assertEquals(2, platform.downloads.size)
     }
 }

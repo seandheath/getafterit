@@ -26,7 +26,7 @@ enum class SkiState { IDLE, RUN, LIFT }
  * Shuffling in a lift line changes nothing. A descent counts as a run from [RUN_MIN_DROP_M],
  * a climb as a lift from [LIFT_MIN_GAIN_M]; waits at the top and bottom are trimmed off.
  */
-class SkiTracker {
+class SkiTracker(private val stoppedMps: Double = PaceFilter.STOPPED_MPS) {
     private val done = mutableListOf<SkiRun>()
     private val doneLifts = mutableListOf<SkiLift>()
 
@@ -88,6 +88,13 @@ class SkiTracker {
 
     /** The descent or climb up to [extreme] is over; the next goes the other way from there. */
     private fun turn() {
+        if (since.last().second) {
+            // The change came while paused: what came before counts, and the gap is neither a run nor a lift.
+            val resumed = since.removeAt(since.lastIndex)
+            finish()
+            since += resumed
+            return
+        }
         if (descending) run(extreme)?.let { done += it } else lift()?.let { doneLifts += it }
         val rest = since.subList(extreme, since.size).toList()
         since.clear()
@@ -105,7 +112,7 @@ class SkiTracker {
         val from = (0..end).last { since[it].first.eleM!! >= high - TRIM_M }
         val to = (from..end).first { since[it].first.eleM!! <= low + TRIM_M }
         if (high - low < RUN_MIN_DROP_M || since[to].first.timeMs - since[from].first.timeMs < RUN_MIN_MS) return null
-        val stats = TrackStats(CLIMB_STEP_M, PaceFilter.STOPPED_MPS)
+        val stats = TrackStats(CLIMB_STEP_M, stoppedMps)
         for (i in from..to) {
             if (since[i].second && i > from) stats.newSegment()
             stats.add(since[i].first)

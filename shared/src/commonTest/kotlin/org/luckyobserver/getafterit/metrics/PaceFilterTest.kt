@@ -65,4 +65,20 @@ class PaceFilterTest {
         assertEquals(3.0, f.onFix(7000, 9f, 5f)!!, 1e-6)
         assertEquals(3.0, f.onFix(8000, null, 5f)!!, 1e-6)
     }
+
+    @Test fun resetClearsPriorSpeedAndTimestamp() {
+        val f = PaceFilter()
+        f.feed(List(10) { 3f })
+        f.reset()
+        assertEquals(5.0, f.onFix(1000, 5f, 5f)!!, 1e-6)
+    }
+
+    @Test fun rejectsNonFiniteAndNegativeSpeeds() {
+        val f = PaceFilter()
+        f.feed(List(5) { 3f })
+        assertEquals(3.0, f.onFix(6000, Float.NaN, 5f)!!, 1e-6)
+        assertEquals(3.0, f.onFix(7000, Float.POSITIVE_INFINITY, 5f)!!, 1e-6)
+        assertEquals(3.0, f.onFix(8000, -1f, 5f)!!, 1e-6)
+        assertEquals(3.0, f.onFix(9000, 4f, Float.NaN)!!, 1e-6)
+    }
 }

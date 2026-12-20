@@ -8,7 +8,8 @@ import org.luckyobserver.getafterit.list
 import org.luckyobserver.getafterit.mkdirs
 import org.luckyobserver.getafterit.readLines
 import org.luckyobserver.getafterit.readText
-import org.luckyobserver.getafterit.writeText
+import org.luckyobserver.getafterit.synchronized
+import org.luckyobserver.getafterit.writeTextAtomically
 import kotlin.concurrent.Volatile
 
 private const val FILE = "course.txt"
@@ -32,12 +33,14 @@ class CourseStore(
     @Volatile private var cached: Saved? = null
     @Volatile private var loaded = false
 
-    fun get(): Saved? {
-        if (loaded) return cached
+    fun get(): Saved? = synchronized(this) {
+        if (loaded) return@synchronized cached
         cached = if (file.exists()) read(file) else null
         loaded = true
-        return cached
+        cached
     }
+
+    private fun cleanName(name: String) = name.replace(Regex("[\r\n]+"), " ").trim().ifEmpty { "Route" }
 
     private fun read(file: Path): Saved {
         val lines = file.readLines()
@@ -52,57 +55,77 @@ class CourseStore(
     }
 
     /** Every course opened, newest first. */
-    fun library(): List<Saved> {
+    fun library(): List<Saved> = synchronized(this) {
         // A course loaded before the library existed joins it.
         get()?.let { current ->
             val copy = libraryFile(current.name)
-            if (!copy.exists()) copy.writeText(file.readText())
+            if (!copy.exists()) copy.writeTextAtomically(file.readText())
         }
-        if (!libraryDir.exists()) return emptyList()  // no route loaded yet
-        return libraryDir.list()
+        if (!libraryDir.exists()) return@synchronized emptyList()  // no route loaded yet
+        libraryDir.list()
+            .filter { it.name.endsWith(".txt") }
             .sortedByDescending { it.lastModifiedMs() }
             .map { read(it) }
     }
 
     /** Makes the library course [name] the course. */
-    fun pick(name: String) {
-        val copy = libraryFile(name)
-        file.writeText(copy.readText())
+    fun pick(name: String) = synchronized(this) {
+        val copy = libraryFile(cleanName(name))
+        file.writeTextAtomically(copy.readText())
         cached = read(copy)
         loaded = true
     }
 
     /** Parses the GPX [xml] as the course [name] and makes it the course. Throws if it isn't a usable GPX. */
     fun load(name: String, xml: String) {
-        save(name, parseGpx(xml))
-        pick(name)
+        val clean = cleanName(name)
+        save(clean, parseGpx(xml))
+        pick(clean)
     }
 
     /** Adds [course] to the library as [name], replacing a course of that name. */
     fun save(name: String, course: Course) {
+        val clean = writeCourse(name, course)
+        onSaved(clean, course)
+    }
+
+    /** Adds [course] to the library as [name] from a backup, without backing it up again. */
+    fun restore(name: String, course: Course) {
+        writeCourse(name, course)
+    }
+
+    private fun writeCourse(name: String, course: Course): String = synchronized(this) {
+        val clean = cleanName(name)
         val rows = course.points.mapIndexed { i, p -> "${p.lat},${p.lon}" + (course.eleM?.let { ",${it[i]}" } ?: "") }
-        libraryFile(name).writeText((listOf(name) + rows).joinToString("\n"))
-        onSaved(name, course)
+        libraryFile(clean).writeTextAtomically((listOf(clean) + rows).joinToString("\n"))
+        clean
     }
 
     fun rename(from: String, to: String) {
-        val old = libraryFile(from)
-        val new = libraryFile(to)
-        new.writeText((listOf(to) + old.readLines().drop(1)).joinToString("\n"))
-        if (new != old) old.delete()  // names differing only in characters a file name can't hold share a file
-        if (get()?.name == from) pick(to)
+        val clean = cleanName(to)
+        if (clean == from) return
+        val course = synchronized(this) {
+            val old = libraryFile(from)
+            val new = libraryFile(clean)
+            new.writeTextAtomically((listOf(clean) + old.readLines().drop(1)).joinToString("\n"))
+            if (new != old) old.delete()  // names differing only in characters a file name can't hold share a file
+            if (get()?.name == from) pick(clean)
+            read(new).course
+        }
         onDeleted(from)
-        onSaved(to, read(new).course)
+        onSaved(clean, course)
     }
 
     /** Removes [name] from the library, and unloads it if it's the course. */
     fun delete(name: String) {
-        libraryFile(name).delete()
-        if (get()?.name == name) clear()
+        synchronized(this) {
+            libraryFile(name).delete()
+            if (get()?.name == name) clear()
+        }
         onDeleted(name)
     }
 
-    fun clear() {
+    fun clear() = synchronized(this) {
         file.delete()
         cached = null
         loaded = true

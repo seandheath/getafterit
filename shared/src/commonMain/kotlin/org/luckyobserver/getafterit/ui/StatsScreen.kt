@@ -2,6 +2,19 @@ package org.luckyobserver.getafterit.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import org.luckyobserver.getafterit.metrics.GAP_MIN_MS
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.ui.text.font.FontWeight
+import org.luckyobserver.getafterit.resources.ic_timer
+import org.luckyobserver.getafterit.resources.ic_route
+import org.luckyobserver.getafterit.resources.ic_trending_up
+import org.luckyobserver.getafterit.resources.ic_trending_down
+import org.luckyobserver.getafterit.resources.ic_downhill_skiing
+import org.luckyobserver.getafterit.resources.ic_history
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -50,6 +63,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -71,7 +85,7 @@ import org.jetbrains.compose.resources.painterResource
 import org.luckyobserver.getafterit.metrics.Calendar
 import org.luckyobserver.getafterit.metrics.Metric
 import org.luckyobserver.getafterit.metrics.AreaDays
-import org.luckyobserver.getafterit.metrics.EffortSet
+import org.luckyobserver.getafterit.metrics.Efforts
 import org.luckyobserver.getafterit.metrics.SkiArea
 import org.luckyobserver.getafterit.metrics.skiAreaDays
 import org.luckyobserver.getafterit.metrics.FARTHEST_MINUTES
@@ -90,9 +104,56 @@ import org.luckyobserver.getafterit.metrics.rangeWindow
 import org.luckyobserver.getafterit.metrics.window
 import org.luckyobserver.getafterit.settings.Kind
 import org.luckyobserver.getafterit.settings.Settings
+import org.luckyobserver.getafterit.settings.StatsSection
 import org.luckyobserver.getafterit.settings.StatsGroup
+import kotlin.math.abs
 import kotlin.math.absoluteValue
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+
+/** A total for the period: [change] is the percentage on the period compared, when there's one. */
+private class Total(val metric: Metric, val label: String, val value: String, val change: Int?)
+
+private fun metricIcon(m: Metric) = when (m) {
+    Metric.COUNT -> Res.drawable.ic_history
+    Metric.TIME -> Res.drawable.ic_timer
+    Metric.DISTANCE -> Res.drawable.ic_route
+    Metric.CLIMB -> Res.drawable.ic_trending_up
+    Metric.RUNS -> Res.drawable.ic_downhill_skiing
+    Metric.VERTICAL, Metric.DOWNHILL -> Res.drawable.ic_trending_down
+}
+
+/** The totals in a ruled grid of two columns, as History shows them, each with an arrow for its change on [compared]. */
+@Composable
+private fun Totals(totals: List<Total>, compared: String?) {
+    val colors = MaterialTheme.colorScheme
+    val muted = colors.onSurfaceVariant
+    Column {
+        for (pair in totals.chunked(2)) {
+            HorizontalDivider(color = colors.outlineVariant)
+            Row(Modifier.height(IntrinsicSize.Min)) {
+                pair.forEachIndexed { i, t ->
+                    if (i == 1) VerticalDivider(color = colors.outlineVariant)
+                    val (number, unit) = splitUnit(t.value)
+                    Column(Modifier.weight(1f).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(painterResource(metricIcon(t.metric)), null, tint = muted, modifier = Modifier.padding(end = 4.dp).size(16.dp))
+                            Text(if (unit == null) t.label else "${t.label} ($unit)", style = MaterialTheme.typography.labelMedium, color = muted, maxLines = 1)
+                        }
+                        Text(number, style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
+                            maxLines = 1)
+                        t.change?.let { pct ->
+                            Text("${if (pct >= 0) "▲" else "▼"} ${pct.absoluteValue}%", style = MaterialTheme.typography.labelSmall, color = muted)
+                        }
+                    }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+        HorizontalDivider(color = colors.outlineVariant)
+        compared?.let { Text("Changes on $it", style = MaterialTheme.typography.labelSmall, color = muted, modifier = Modifier.padding(top = 4.dp)) }
+    }
+}
 
 /**
  * How the activities of one type, a group of types, one kind or all of them add up over a week, month, year,
@@ -111,6 +172,8 @@ fun StatsScreen(
     onSettings: (Settings) -> Unit,
     onImportFolder: () -> Unit,
     onOpen: (RunSummary) -> Unit,
+    /** An activity's map picture, small, for its thumbnail; null without positions. */
+    mapPicture: suspend (RunSummary) -> ImageBitmap?,
     modifier: Modifier = Modifier,
 ) {
     if (runs.isEmpty()) {
@@ -221,29 +284,23 @@ fun StatsScreen(
                     }, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     return@Column
                 }
-                metrics.chunked(2).forEach { row ->
-                    Row {
-                        row.forEach { m ->
-                            val now = m.sum(shown, settings::kindOf)
-                            Column(Modifier.weight(1f)) {
-                                Text(m.label(kind), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(m.format(now, miles), style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"))
-                                if (before != null) change(now, m.sum(before, settings::kindOf))?.let { pct ->
-                                    Text("${if (pct >= 0) "+" else "−"}${pct.absoluteValue}% on $compared",
-                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                        }
-                        if (row.size == 1) Column(Modifier.weight(1f)) {}
-                    }
-                }
+                Totals(metrics.map { m ->
+                    val now = m.sum(shown, settings::kindOf)
+                    Total(m, m.label(kind), m.format(now, miles), before?.let { change(now, m.sum(it, settings::kindOf)) })
+                }, compared.takeIf { before != null })
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     metrics.forEach { m ->
                         FilterChip(selected = m == metric, onClick = { metricName = m.name }, label = { Text(m.label(kind)) })
                     }
                 }
-                Bars(buckets.zip(bars) { (from, until), r -> barLabel(period.takeIf { range == null }, from, until) to metric.sum(r, settings::kindOf) }, picked) { picked = it }
-                picked?.let { i ->
+                val pickedBar = picked?.takeIf { it in buckets.indices && it in bars.indices }
+                val sums = bars.map { metric.sum(it, settings::kindOf) }
+                val (from0, until0) = buckets.first()
+                Text("${metric.label(kind)}${metric.barUnit(miles)?.let { " ($it)" } ?: ""} each ${barSpan(period.takeIf { range == null }, from0, until0)}",
+                    style = MaterialTheme.typography.titleSmall)
+                Bars(buckets.zip(sums) { (from, until), sum -> barLabel(period.takeIf { range == null }, from, until) to sum }, pickedBar,
+                    sums.map { if (it > 0) metric.onBar(it, miles) else "" }) { picked = it }
+                pickedBar?.let { i ->
                     val (from, until) = buckets[i]
                     val r = bars[i]
                     Text("${barTitle(period.takeIf { range == null }, from, until)} · ${metric.format(metric.sum(r, settings::kindOf), miles)}",
@@ -252,41 +309,46 @@ fun StatsScreen(
                 }
             }
         }
-        picked?.let { i -> items(bars[i].sortedByDescending { it.startMs }, key = { it.file }) { RunItem(it, miles, settings, onClick = { onOpen(it) }) } }
-        item {
-            // Every summary's zones are the current ones: the library makes them again when the zones change.
-            val zoneMs = shown.map { it.zoneMs }.reduceOrNull { a, b -> a.zip(b, Long::plus) }
-            if (zoneMs != null && zoneMs.sum() > 0) Column(Modifier.padding(vertical = 8.dp)) { Zones(zoneMs.toLongArray(), shown.first().zoneStarts) }
-        }
-        if (shown.isNotEmpty()) item {
-            val activeDays = shown.map(cal::day).distinct().size
-            val days = window?.let { it.from.daysUntil(it.until) } ?: cal.day(inScope.minBy { it.startMs }).daysUntil(today.plus(1, DateTimeUnit.DAY))
-            ConsistencyFacts(activeDays, days, remember(inScope, cal) { cal.consistency(inScope) }, cal.byWeekday(shown), cal)
-        }
-        item { TrainingSection(inScope, settings, cal, today, miles, onSettings, onOpen) }
-        item {
-            val all = remember(inScope, settings) { Records(inScope, settings::isWorkout, settings::isSki) }
-            val inPeriod = remember(shown, settings) { Records(shown, settings::isWorkout, settings::isSki) }
-            RecordTable(all, inPeriod.takeIf { window != null }, title, miles, onOpen)
-        }
-        if (kind == Kind.SKI && shown.isNotEmpty()) item {
-            val areas = remember(shown, skiAreas, settings.areaNames) { skiAreaDays(shown, skiAreas, settings.areaNames) }
-            Areas(areas, miles, onOpen) { key, name ->
-                onSettings(settings.copy(areaNames = if (name.isEmpty()) settings.areaNames - key else settings.areaNames + (key to name)))
+        picked?.takeIf { it in bars.indices }?.let { i -> items(bars[i].sortedByDescending { it.startMs }, key = { it.file }) { RunItem(it, miles, settings, mapPicture, onClick = { onOpen(it) }) } }
+        // The sections in the order set, each only when it has something.
+        val year = (range?.first ?: start.takeIf { period != Period.ALL } ?: today).year
+        // Best efforts show when the scope's types share one set, as "All" does when every type is a run.
+        val efforts = inScope.map { settings.effortsOf(it.activity) }.distinct().singleOrNull()?.takeIf { kind == Kind.GPS }
+        for (section in settings.statsSections) when (section) {
+            StatsSection.PACE_AT_HR -> {
+                val gpsRuns = inScope.filter { settings.kindOf(it.activity) == Kind.GPS }
+                if (gpsRuns.isNotEmpty()) item { PaceAtHeartRate(gpsRuns, gpsRuns.first().zoneStarts, cal, today, miles) }
             }
-        }
-        if (kind == Kind.GPS) item {
-            val year = (range?.first ?: start.takeIf { period != Period.ALL } ?: today).year
-            // Shown when the scope's types share one set, as "All" does when every type is a run.
-            inScope.map { settings.effortsOf(it.activity) }.distinct().singleOrNull()?.let { set ->
-                BestEfforts(set, inScope, inScope.filter { cal.day(it).year == year }, year, miles, onOpen)
-                if (set == EffortSet.RUN || set == EffortSet.BIKE) Farthest(inScope, miles, onOpen)
+            StatsSection.ZONES -> item {
+                // Every summary's zones are the current ones: the library makes them again when the zones change.
+                val zoneMs = shown.map { it.zoneMs }.reduceOrNull { a, b -> a.zip(b, Long::plus) }
+                if (zoneMs != null && zoneMs.sum() > 0) Column(Modifier.padding(vertical = 8.dp)) { Zones(zoneMs.toLongArray(), shown.first().zoneStarts) }
             }
-        }
-        item {
-            val byPeriod = if (kind == Kind.SKI) Period.SEASON else Period.YEAR
-            val years = remember(inScope, byPeriod, metric, cal) { cal.cumulative(inScope, byPeriod, metric, settings::kindOf, today) }
-            YearOverYear(years, byPeriod, metric.label(kind)) { metric.format(it, miles) }
+            StatsSection.CONSISTENCY -> if (shown.isNotEmpty()) item {
+                val activeDays = shown.map(cal::day).distinct().size
+                val days = (window?.let { it.from.daysUntil(it.until) } ?: cal.day(inScope.minBy { it.startMs }).daysUntil(today.plus(1, DateTimeUnit.DAY))).coerceAtLeast(1)
+                ConsistencyFacts(activeDays, days, remember(inScope, cal) { cal.consistency(inScope) }, cal.byWeekday(shown), cal)
+            }
+            StatsSection.RECORDS -> item {
+                val all = remember(inScope, settings) { Records(inScope, settings::isWorkout, settings::isSki) }
+                val inPeriod = remember(shown, settings) { Records(shown, settings::isWorkout, settings::isSki) }
+                RecordTable(all, inPeriod.takeIf { window != null }, title, miles, onOpen)
+            }
+            StatsSection.AREAS -> if (kind == Kind.SKI && shown.isNotEmpty()) item {
+                val areas = remember(shown, skiAreas, settings.areaNames) { skiAreaDays(shown, skiAreas, settings.areaNames) }
+                Areas(areas, miles, onOpen) { key, name ->
+                    onSettings(settings.copy(areaNames = if (name.isEmpty()) settings.areaNames - key else settings.areaNames + (key to name)))
+                }
+            }
+            StatsSection.BEST_EFFORTS -> if (efforts != null) item {
+                BestEfforts(efforts, inScope, inScope.filter { cal.day(it).year == year }, year, miles, onOpen)
+            }
+            StatsSection.FARTHEST -> if (efforts?.distancesM?.isNotEmpty() == true) item { Farthest(inScope, miles, onOpen) }
+            StatsSection.YEAR_OVER_YEAR -> item {
+                val byPeriod = if (kind == Kind.SKI) Period.SEASON else Period.YEAR
+                val years = remember(inScope, byPeriod, metric, cal) { cal.cumulative(inScope, byPeriod, metric, settings::kindOf, today) }
+                YearOverYear(years, byPeriod, metric.label(kind)) { metric.format(it, miles) }
+            }
         }
     }
     if (pickingRange) {
@@ -419,7 +481,7 @@ private fun ConsistencyFacts(activeDays: Int, days: Int, all: Consistency, weekd
         }
         Text("By day of the week", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val first = cal.start(Period.WEEK, LocalDate(2026, 1, 1))
-        Bars(weekdays.mapIndexed { i, n -> formatDate(first.plus(i, DateTimeUnit.DAY), "EEEEE") to n.toDouble() }, null, counts = true) {}
+        Bars(weekdays.mapIndexed { i, n -> formatDate(first.plus(i, DateTimeUnit.DAY), "EEEEE") to n.toDouble() }, null, weekdays.map { it.toString() }) {}
     }
 }
 
@@ -488,7 +550,7 @@ private fun RecordTable(all: Records, period: Records?, periodTitle: String, mil
  * and the top 10 of [year] ([ofYear]); each of those opens its activity.
  */
 @Composable
-private fun BestEfforts(set: EffortSet, runs: List<RunSummary>, ofYear: List<RunSummary>, year: Int, miles: Boolean, onOpen: (RunSummary) -> Unit) {
+private fun BestEfforts(set: Efforts, runs: List<RunSummary>, ofYear: List<RunSummary>, year: Int, miles: Boolean, onOpen: (RunSummary) -> Unit) {
     val distances = set.distancesM.map { m -> Effort(distanceLabel(m), m) { r: RunSummary -> r.bestDistances } }
     val climbs = set.climbsM.map { m -> Effort("${formatElevation(m.toLong(), miles)} climb", m) { r: RunSummary -> r.bestClimbs } }
     val efforts = (distances + climbs).filter { e -> runs.any { e.of(it).containsKey(e.target) } }
@@ -560,12 +622,17 @@ private fun Farthest(runs: List<RunSummary>, miles: Boolean, onOpen: (RunSummary
 
 private class Effort(val label: String, val target: Int, val of: (RunSummary) -> Map<Int, Long>)
 
-/** A standard distance as runners name it. */
-internal fun distanceLabel(m: Int) = when (m) {
-    1609 -> "1 mile"
-    21_098 -> "Half marathon"
-    42_195 -> "Marathon"
-    else -> if (m < 1000) "$m m" else "${m / 1000} km"
+/** A distance as runners name it: a race's name, whole km or miles, or else km to two places. */
+internal fun distanceLabel(m: Int): String {
+    val mi = m / METERS_PER_MILE
+    return when {
+        m == 21_098 -> "Half marathon"
+        m == 42_195 -> "Marathon"
+        m < 1000 -> "$m m"
+        m % 1000 == 0 -> "${m / 1000} km"
+        abs(mi - mi.roundToInt()) < 0.001 -> mi.roundToInt().let { if (it == 1) "1 mile" else "$it miles" }
+        else -> "${(m / 10).toDouble() / 100} km"
+    }
 }
 
 /**
@@ -587,7 +654,7 @@ private fun YearOverYear(years: List<Pair<LocalDate, List<Double>>>, period: Per
         val (_, last) = years[years.size - 2]
         Text("${format(now.last())} so far · ${format(last[minOf(now.lastIndex, last.lastIndex)])} by now in ${title(years[years.size - 2].first)}",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        var shown by remember(years.size) { mutableStateOf(years.takeLast(2).map { it.first }.toSet()) }
+        var shown by remember(years.map { it.first }) { mutableStateOf(years.takeLast(2).map { it.first }.toSet()) }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             years.dropLast(1).asReversed().forEach { (start, _) ->
                 FilterChip(selected = start in shown, onClick = { shown = if (start in shown) shown - start else shown + start },
@@ -595,7 +662,7 @@ private fun YearOverYear(years: List<Pair<LocalDate, List<Double>>>, period: Per
             }
         }
         val visible = years.filter { it.first in shown }
-        val top = visible.maxOf { it.second.last() }.takeIf { it > 0 } ?: 1.0
+        val top = visible.maxOfOrNull { it.second.last() }?.takeIf { it > 0 } ?: 1.0
         val bold = MaterialTheme.colorScheme.primary
         val thin = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
         val measurer = rememberTextMeasurer()
@@ -618,9 +685,67 @@ private fun YearOverYear(years: List<Pair<LocalDate, List<Double>>>, period: Per
     }
 }
 
+/**
+ * Each of [runs]' grade-adjusted pace over its minutes in a picked heart rate zone over the last 12 months, as a dot,
+ * with a line through each month's median: the same effort getting faster shows as the line rising.
+ */
+@Composable
+private fun PaceAtHeartRate(runs: List<RunSummary>, zoneStarts: List<Int>, cal: Calendar, today: LocalDate, miles: Boolean) {
+    var zone by rememberSaveable { mutableStateOf(1) }  // zone 2: easy, and most runs spend a while in it
+    val first = LocalDate(today.year, today.month, 1).minus(MONTHS - 1, DateTimeUnit.MONTH)
+    val dots = runs.mapNotNull { r -> r.gapMps.getOrNull(zone)?.let { cal.day(r) to 1000 / it } }.filter { it.first >= first }  // s/km
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(16.dp)) {
+        Text("Pace at a heart rate", style = MaterialTheme.typography.titleMedium)
+        Text("Each dot is a run's pace over its minutes in the zone, adjusted for hills as if on flat ground; the line is each " +
+            "month's middle run. Higher is faster.", style = MaterialTheme.typography.bodySmall, color = muted)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            zoneStarts.indices.forEach { z ->
+                FilterChip(selected = z == zone, onClick = { zone = z }, label = { Text("Z${z + 1} ${zoneBpm(z, zoneStarts)}") })
+            }
+        }
+        if (dots.size < 2) {
+            Text("This shows once two runs in the last 12 months have spent ${GAP_MIN_MS / 60_000} minutes or more moving in this zone.",
+                style = MaterialTheme.typography.bodyMedium, color = muted)
+            return@Column
+        }
+        // Where in the 12 months a day falls, from 0 to 12: its month, and how far through it.
+        fun along(day: LocalDate) = ((day.year - first.year) * 12 + day.month.ordinal - first.month.ordinal) + (day.day - 1) / 31f
+        val medians = dots.groupBy { along(it.first).toInt() }.entries.sortedBy { it.key }.map { (month, at) ->
+            month + 0.5f to at.map { it.second }.sorted()[at.size / 2]
+        }
+        val fast = dots.minOf { it.second }
+        val slow = dots.maxOf { it.second }
+        Text("${formatPace(medians.last().second.roundToInt(), miles)} latest month · ${formatPace(medians.first().second.roundToInt(), miles)} " +
+            "in ${formatDate(first.plus(medians.first().first.toInt(), DateTimeUnit.MONTH), "MMMM")}", style = MaterialTheme.typography.bodyLarge)
+        val line = MaterialTheme.colorScheme.primary
+        Box(Modifier.fillMaxWidth().height(180.dp)) {
+            Canvas(Modifier.fillMaxSize().padding(vertical = 6.dp)) {
+                fun at(month: Float, s: Double) = Offset(month / MONTHS * size.width,
+                    if (slow == fast) size.height / 2 else ((s - fast) / (slow - fast) * size.height).toFloat())
+                for ((day, s) in dots) drawCircle(line.copy(alpha = 0.35f), 3.dp.toPx(), at(along(day), s))
+                val path = Path()
+                medians.forEachIndexed { i, (month, s) -> at(month, s).let { if (i == 0) path.moveTo(it.x, it.y) else path.lineTo(it.x, it.y) } }
+                drawPath(path, line, style = Stroke(width = 2.5.dp.toPx()))
+            }
+            Text(formatPace(fast.roundToInt(), miles), style = MaterialTheme.typography.labelSmall, color = muted, modifier = Modifier.align(Alignment.TopStart))
+            Text(formatPace(slow.roundToInt(), miles), style = MaterialTheme.typography.labelSmall, color = muted, modifier = Modifier.align(Alignment.BottomStart))
+        }
+        Row {
+            repeat(MONTHS) { i ->
+                Text(formatDate(first.plus(i, DateTimeUnit.MONTH), "MMMMM"), style = MaterialTheme.typography.labelSmall, color = muted,
+                    textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+private const val MONTHS = 12
+
 /** A bar per value under its label; tapping one picks it, tapping it again lets go. */
 @Composable
-internal fun Bars(bars: List<Pair<String, Double>>, picked: Int?, counts: Boolean = false, onPick: (Int?) -> Unit) {
+internal fun Bars(bars: List<Pair<String, Double>>, picked: Int?, values: List<String>? = null, onPick: (Int?) -> Unit) {
+    if (bars.isEmpty()) return
     val most = bars.maxOf { it.second }
     val color = MaterialTheme.colorScheme.primary
     val faded = MaterialTheme.colorScheme.primaryContainer
@@ -643,8 +768,12 @@ internal fun Bars(bars: List<Pair<String, Double>>, picked: Int?, counts: Boolea
                     if (picked == null || picked == i) color else faded,
                     Offset(i * slot + slot * 0.15f, size.height - h), Size(slot * 0.7f, h), CornerRadius(3.dp.toPx()),
                 )
-                if (counts) {
-                    val text = measurer.measure(value.roundToLong().toString(), countStyle)
+                if (values != null && values[i].isNotEmpty()) {
+                    val full = measurer.measure(values[i], countStyle)
+                    // Smaller where it's wider than its bar, as twelve months' hours are.
+                    val room = slot * 0.64f  // the bar is 0.7 of its slot
+                    val text = if (full.size.width <= room) full
+                        else measurer.measure(values[i], countStyle.copy(fontSize = countStyle.fontSize * (room / full.size.width)))
                     // Inside the top of the bar, or just above it when the bar is too short to hold it.
                     val fits = h >= text.size.height + 8.dp.toPx()
                     val y = if (fits) size.height - h + 4.dp.toPx() else size.height - h - text.size.height - 2.dp.toPx()
@@ -682,10 +811,34 @@ private fun Metric.format(value: Double, miles: Boolean) = when (this) {
 /** Under a bar: a weekday's initial, a week's first day, a month's initial or a year; in a custom range ([period] null), a day or a month. */
 private fun barLabel(period: Period?, from: LocalDate, until: LocalDate) = when (period) {
     Period.WEEK -> formatDate(from, "EEEEE")
-    Period.MONTH -> formatDate(from, "d")
+    Period.MONTH -> formatDate(from, "MMM d")
     Period.YEAR, Period.SEASON -> formatDate(from, "MMMMM")
     Period.ALL -> formatDate(from, "yyyy")
     null -> if (from.daysUntil(until) > 7) formatDate(from, "MMMMM") else formatDate(from, "d")
+}
+
+/** What one bar from [from] up to [until] covers, as a word. */
+private fun barSpan(period: Period?, from: LocalDate, until: LocalDate) = when (period) {
+    Period.WEEK -> "day"
+    Period.MONTH -> "week"
+    Period.YEAR, Period.SEASON -> "month"
+    Period.ALL -> "year"
+    null -> when (from.daysUntil(until)) { 1 -> "day"; 7 -> "week"; else -> "month" }
+}
+
+/** The unit of [Metric.onBar], or null for a count. */
+private fun Metric.barUnit(miles: Boolean) = when (this) {
+    Metric.COUNT, Metric.RUNS -> null
+    Metric.TIME -> "h:mm"
+    Metric.DISTANCE, Metric.DOWNHILL -> if (miles) "mi" else "km"
+    Metric.CLIMB, Metric.VERTICAL -> if (miles) "ft" else "m"
+}
+
+/** A bar's total, short enough to sit on a bar: time in hours and minutes, others without their unit. */
+private fun Metric.onBar(value: Double, miles: Boolean): String {
+    if (this != Metric.TIME) return splitUnit(format(value, miles)).first
+    val minutes = (value / 60).roundToLong()
+    return "${minutes / 60}:${(minutes % 60).toString().padStart(2, '0')}"
 }
 
 /** A picked bar, from [from] up to [until], in words. */

@@ -9,6 +9,8 @@ import io.rebble.pebblekit2.common.model.WatchIdentifier
 import kotlinx.coroutines.cancel
 import org.luckyobserver.getafterit.peripheral.PeripheralHostOwner
 import java.util.UUID
+import kotlinx.coroutines.plus
+import org.luckyobserver.getafterit.Alerts
 
 /**
  * PebbleKitAndroid2's bound service, which the Pebble app binds while the watchapp is open: hands the watch's
@@ -16,9 +18,12 @@ import java.util.UUID
  */
 class PebbleListenerService : BasePebbleListenerService() {
 
-    private val session by lazy {
-        PebbleSession(
-            (application as PeripheralHostOwner).host, coroutineScope,
+    private var session: PebbleSession? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        session = PebbleSession(
+            (application as PeripheralHostOwner).host, coroutineScope + Alerts.handler,
             send = { PebbleMessenger.send(this, it) },
             paired = { WatchPairing.isPaired(this) },
         ) { update, inbox, storageShort ->
@@ -28,12 +33,9 @@ class PebbleListenerService : BasePebbleListenerService() {
         }
     }
 
-    override fun onCreate() {
-        super.onCreate()
-        session
-    }
-
     override fun onDestroy() {
+        session?.closed()
+        session = null
         PebbleMessenger.close()
         // PebbleKit's scope outlives the service; left running, this instance's collectors
         // would keep sending to the watch alongside the next instance's.
@@ -46,15 +48,16 @@ class PebbleListenerService : BasePebbleListenerService() {
             Log.w(TAG, "Ignoring message for wrong UUID: $watchappUUID")
             return ReceiveResult.Nack
         }
-        return if (session.receive(data.toMessage())) ReceiveResult.Ack else ReceiveResult.Nack
+        val active = session ?: return ReceiveResult.Nack
+        return if (active.receive(data.toMessage())) ReceiveResult.Ack else ReceiveResult.Nack
     }
 
     override fun onAppOpened(watchappUUID: UUID, watch: WatchIdentifier) {
-        if (watchappUUID == PebbleMessenger.WATCHAPP_UUID) session.opened()
+        if (watchappUUID == PebbleMessenger.WATCHAPP_UUID) session?.opened()
     }
 
     override fun onAppClosed(watchappUUID: UUID, watch: WatchIdentifier) {
-        if (watchappUUID == PebbleMessenger.WATCHAPP_UUID) session.closed()
+        if (watchappUUID == PebbleMessenger.WATCHAPP_UUID) session?.closed()
     }
 
     private companion object {

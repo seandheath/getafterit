@@ -95,4 +95,28 @@ class ActivityDetailTest {
         assertEquals(50.0, d.climbs.single().gainM, 0.5)
         assertEquals(360.0, d.climbs.single().verticalSpeed, 5.0)  // 50 m in 500 s
     }
+
+    @Test fun zoneMsIgnoresNegativeDt() {
+        val seg = listOf(point(10, 0.0, hr = 150), point(5, 10.0, hr = 150), point(7, 20.0, hr = 150))
+        assertEquals(listOf(0L, 0L, 2_000L, 0L, 0L), zoneMs(listOf(seg), ZONES_190))
+    }
+
+    @Test fun trailingLapAfterLastPointStillProducesSplit() {
+        val points = (0..10).map { point(it, it * 3.0) }
+        val d = analyze(Track("t", "Run", listOf(points), laps = listOf(5_000L, 20_000L)), 1000.0, ZONES_190, PaceFilter.STOPPED_MPS)
+        assertEquals(3, d.laps.size)
+    }
+
+    @Test fun heartRateLogSkipsNullHrPointsWhenFillingGaps() {
+        val log = HeartRateLog(
+            0L,
+            listOf(
+                TrackPoint(2_000L, null, null, null, null, 145),
+                TrackPoint(4_000L, null, null, null, null, null),
+            ),
+            10_000L,
+        )
+        val phone = listOf(listOf(point(4, 0.0, hr = null)))
+        assertEquals(145, log.fillGaps(phone, stopped = false).single().last().hr)
+    }
 }

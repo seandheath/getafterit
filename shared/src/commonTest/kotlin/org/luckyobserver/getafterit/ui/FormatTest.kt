@@ -3,8 +3,12 @@ package org.luckyobserver.getafterit.ui
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
+import org.luckyobserver.getafterit.metrics.Sample
+import org.luckyobserver.getafterit.metrics.TrackPoint
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class FormatTest {
     @Test fun fileSizesAreShortAndBaseThousand() {
@@ -26,6 +30,7 @@ class FormatTest {
     }
 
     @Test fun durationSwitchesToHoursAtOneHour() {
+        assertEquals("0:00", formatDuration(-5))
         assertEquals("59:59", formatDuration(3599))
         assertEquals("1:00:00", formatDuration(3600))
     }
@@ -54,5 +59,20 @@ class FormatTest {
     @Test fun elevationInFeetOrMeters() {
         assertEquals("328 ft", formatElevation(100, miles = true))
         assertEquals("100 m", formatElevation(100, miles = false))
+    }
+
+    @Test fun fitZoomHandlesMixedNullPositionsAndGlobeSpanningBounds() {
+        fun sample(lat: Double?, lon: Double?) = Sample(TrackPoint(0L, lat, lon, null, null, null), 0.0, 0L, null)
+        val mixed = listOf(sample(null, null), sample(44.0, -70.0), sample(null, null), sample(44.01, -70.01))
+        val z = fitZoom(mixed, 400, 300)
+        assertTrue(z != null && z in 2..17)
+        assertNull(fitZoom(listOf(sample(null, null)), 400, 300))
+        val globe = listOf(sample(60.0, -170.0), sample(-60.0, 170.0))
+        assertEquals(2, fitZoom(globe, 400, 300))
+    }
+
+    @Test fun distancesAreNamedAsRunnersNameThem() {
+        assertEquals(listOf("800 m", "1 mile", "2 miles", "15 km", "10 miles", "Half marathon", "Marathon", "100 miles", "3.5 km"),
+            listOf(800, 1609, 3219, 15_000, 16_093, 21_098, 42_195, 160_934, 3500).map(::distanceLabel))
     }
 }

@@ -16,7 +16,7 @@ class StatsTest {
         else -> Kind.GPS
     }
     private fun run(activity: String, distM: Double = 5000.0) =
-        RunSummary(activity, activity, activity, 0, 3_600_000, 1_800_000, distM, 50.0, 50.0, null, null, null, 2, 1500.0, 600.0, 10.0, 0, 0, null, 0.0, null, null, 0, 0.0, 0.0, emptyMap(), emptyMap(), List(5) { 0L }, listOf(100, 120, 140, 160, 180), PaceFilter.STOPPED_MPS, null, null, null, emptyMap(), emptyMap(), null, null, "", null)
+        RunSummary(activity, activity, activity, 0, 3_600_000, 1_800_000, distM, 50.0, 50.0, null, null, null, 2, 1500.0, 600.0, 10.0, 0, 0, null, 0.0, null, null, 0, 0.0, 0.0, emptyMap(), emptyMap(), List(5) { 0L }, listOf(100, 120, 140, 160, 180), PaceFilter.STOPPED_MPS, null, emptyMap(), null, null, "", null, 3_000_000, efforts = STANDARD_EFFORTS)
     private fun day(s: String) = LocalDate.parse(s)
 
     @Test fun aScopeKeepsItsKindOrType() {
@@ -26,9 +26,9 @@ class StatsTest {
         assertEquals(listOf("hiking"), Scope(Kind.GPS, setOf("hiking")).of(runs, ::kindOf).map { it.activity })
     }
 
-    @Test fun workoutsCountTheirElapsedTimeAndOthersTheirMovingTime() {
+    @Test fun workoutsCountTheirTimeLessPausesAndOthersTheirMovingTime() {
         val runs = listOf(run("running"), run("lifting"))
-        assertEquals(1800.0 + 3600.0, Metric.TIME.sum(runs, ::kindOf))
+        assertEquals(1800.0 + 3000.0, Metric.TIME.sum(runs, ::kindOf))
         assertEquals(600.0, Metric.VERTICAL.sum(listOf(run("skiing")), ::kindOf))
     }
 

@@ -22,12 +22,14 @@ fun readTracks(fileName: String, xml: String, onTrack: (Track) -> Unit) {
 internal fun XmlReader.attributes(): Map<String, String> =
     (0 until attributeCount).associate { getAttributeLocalName(it) to getAttributeValue(it) }
 
+private const val GAI_NS = "urn:getafterit"
+
 private fun parse(xml: String, handler: TextHandler) {
     val reader = xmlStreaming.newGenericReader(xml)
     while (reader.hasNext()) {
         when (reader.next()) {
-            EventType.START_ELEMENT -> handler.startElement(reader.localName, reader.attributes())
-            EventType.END_ELEMENT -> handler.endElement(reader.localName)
+            EventType.START_ELEMENT -> handler.startElement(reader.localName, reader.namespaceURI, reader.attributes())
+            EventType.END_ELEMENT -> handler.endElement(reader.localName, reader.namespaceURI)
             EventType.TEXT, EventType.CDSECT, EventType.ENTITY_REF -> handler.characters(reader.text)
             else -> {}
         }
@@ -35,6 +37,8 @@ private fun parse(xml: String, handler: TextHandler) {
 }
 
 private fun parseTime(text: String): Long = Instant.parse(text.trim()).toEpochMilliseconds()
+
+private fun finiteDouble(text: String): Double? = text.toDoubleOrNull()?.takeIf { it.isFinite() }
 
 /** One point as read; [speedMps] is the file's speed, or null when it has none. */
 private class RawPoint(val timeMs: Long, val lat: Double?, val lon: Double?, val speedMps: Double?, val eleM: Double?, val hr: Int?, val raw: RawFix? = null)
@@ -60,15 +64,15 @@ private abstract class TextHandler {
     protected val text = StringBuilder()
     protected val path = ArrayDeque<String>()
 
-    fun startElement(name: String, attrs: Map<String, String>) {
+    fun startElement(name: String, ns: String, attrs: Map<String, String>) {
         text.clear()
-        start(name, attrs)
+        start(name, ns, attrs)
         path.addLast(name)
     }
 
-    fun endElement(name: String) {
+    fun endElement(name: String, ns: String) {
         path.removeLast()
-        end(name, text.toString().trim())
+        end(name, ns, text.toString().trim())
         text.clear()
     }
 
@@ -77,8 +81,9 @@ private abstract class TextHandler {
     }
 
     protected val parent get() = path.lastOrNull()
-    abstract fun start(name: String, attrs: Map<String, String>)
-    abstract fun end(name: String, text: String)
+    protected val grandparent get() = path.getOrNull(path.size - 2)
+    abstract fun start(name: String, ns: String, attrs: Map<String, String>)
+    abstract fun end(name: String, ns: String, text: String)
 }
 
 /**
@@ -112,40 +117,42 @@ private class GpxHandler(private val onTrack: (Track) -> Unit) : TextHandler() {
     private var wptName = ""
     private var wptDesc = ""
     private val bookmarks = mutableListOf<Bookmark>()
+    private val tracks = mutableListOf<Track>()
     private var recorded = false
     private var timerSetup: WorkoutTimer? = null
     private var timer: TimerRecord? = null
     private var distanceM: Double? = null
 
-    override fun start(name: String, attrs: Map<String, String>) {
-        when (name) {
-            "gpx" -> recorded = attrs["creator"] == RunRecorder.CREATOR
-            "wpt" -> {
+    override fun start(name: String, ns: String, attrs: Map<String, String>) {
+        when {
+            name == "gpx" -> recorded = attrs["creator"] == RunRecorder.CREATOR
+            name == "wpt" -> {
                 wptTime = null
                 wptName = ""
                 wptDesc = ""
             }
-            "trk" -> {
+            name == "trk" -> {
                 this.name = ""
                 activity = ""
                 notes = ""
                 rpe = null
+                timerSetup = null
                 timer = null
                 distanceM = null
                 segments.clear()
                 unused.clear()
             }
-            "timer" -> {
+            name == "timer" && ns == GAI_NS && parent == "extensions" && grandparent == "trk" -> {
                 fun number(key: String) = attrs[key]?.let { it.toIntOrNull() ?: throw IllegalArgumentException("GPX timer with a bad $key: $it") }
                 fun needed(key: String) = number(key) ?: throw IllegalArgumentException("GPX timer without its $key")
                 val mode = TimerMode.entries.find { it.name == attrs["mode"] } ?: throw IllegalArgumentException("GPX timer with a bad mode: ${attrs["mode"]}")
                 timerSetup = WorkoutTimer(mode, needed("rounds"), needed("work"), needed("rest"), number("cap"))
             }
-            "trkseg" -> points.clear()
-            "trkpt" -> {
+            name == "trkseg" -> points.clear()
+            name == "trkpt" && (parent == "trkseg" || (ns == GAI_NS && parent == "unused")) -> {
                 // A workout recorded on the watch alone has no position; one of lat and lon alone is a bad file.
-                lat = attrs["lat"]?.let { it.toDoubleOrNull() ?: throw IllegalArgumentException("GPX point with a bad lat: $it") }
-                lon = attrs["lon"]?.let { it.toDoubleOrNull() ?: throw IllegalArgumentException("GPX point with a bad lon: $it") }
+                lat = attrs["lat"]?.let { finiteDouble(it) ?: throw IllegalArgumentException("GPX point with a bad lat: $it") }
+                lon = attrs["lon"]?.let { finiteDouble(it) ?: throw IllegalArgumentException("GPX point with a bad lon: $it") }
                 if ((lat == null) != (lon == null)) throw IllegalArgumentException("GPX point with only one of lat and lon")
                 reason = attrs["reason"]
                 time = null
@@ -163,9 +170,12 @@ private class GpxHandler(private val onTrack: (Track) -> Unit) : TextHandler() {
     }
 
     private fun number(name: String, text: String) =
-        text.toDoubleOrNull() ?: throw IllegalArgumentException("GPX point with a bad $name: $text")
+        finiteDouble(text) ?: throw IllegalArgumentException("GPX point with a bad $name: $text")
 
-    override fun end(name: String, text: String) {
+    override fun end(name: String, ns: String, text: String) {
+        val isGai = ns == GAI_NS
+        val inTrkExt = isGai && parent == "extensions" && grandparent == "trk"
+        val inTrkPtExt = isGai && parent == "extensions" && grandparent == "trkpt"
         when {
             name == "name" && parent == "trk" -> this.name = text
             name == "name" && parent == "wpt" -> wptName = text
@@ -176,35 +186,51 @@ private class GpxHandler(private val onTrack: (Track) -> Unit) : TextHandler() {
                 bookmarks += Bookmark(wptTime ?: throw IllegalArgumentException("GPX bookmark without a time"), wptDesc)
             name == "type" && parent == "trk" -> activity = text
             name == "desc" && parent == "trk" -> notes = text
-            name == "rpe" -> rpe = text.toIntOrNull()?.takeIf { it in 1..10 } ?: throw IllegalArgumentException("GPX effort rating not 1-10: $text")
-            name == "distance" -> distanceM = text.toDoubleOrNull()?.takeIf { it > 0 } ?: throw IllegalArgumentException("GPX distance not a positive number: $text")
-            name == "timer" -> timer = TimerRecord(timerSetup!!, text.split(" ").filter { it.isNotEmpty() }.map {
+            name == "rpe" && inTrkExt -> rpe = text.toIntOrNull()?.takeIf { it in 1..10 } ?: throw IllegalArgumentException("GPX effort rating not 1-10: $text")
+            name == "distance" && inTrkExt -> distanceM = finiteDouble(text)?.takeIf { it > 0 } ?: throw IllegalArgumentException("GPX distance not a positive number: $text")
+            name == "timer" && inTrkExt -> timer = TimerRecord(timerSetup!!, text.split(" ").filter { it.isNotEmpty() }.map {
                 it.toLongOrNull() ?: throw IllegalArgumentException("GPX timer with a bad round: $it")
             })
             name == "time" && parent == "trkpt" -> time = parseTime(text)
-            name == "ele" && parent == "trkpt" -> ele = text.toDoubleOrNull()
-            name == "hr" -> hr = text.toDoubleOrNull()?.toInt()
+            name == "ele" && parent == "trkpt" -> ele = finiteDouble(text)
+            name == "hr" && "trkpt" in path -> hr = finiteDouble(text)?.toInt()?.takeIf { it > 0 }
             // GPX 1.0 has speed and course in the point itself.
-            name == "speed" && parent != "extensions" -> speed = text.toDoubleOrNull()
-            name == "course" && parent != "extensions" -> course = text.toDoubleOrNull()
-            name == "ele" && parent == "extensions" -> derivedEle = number(name, text)
-            name == "speed" && parent == "extensions" -> derivedSpeed = number(name, text)
-            name == "accuracy" -> accuracy = number(name, text)
-            name == "vaccuracy" -> verticalAccuracy = number(name, text)
-            name == "baro" -> baro = number(name, text)
-            name == "trkpt" && parent == "unused" -> unused += UnusedReading(
+            name == "speed" && parent != "extensions" && "trkpt" in path -> speed = finiteDouble(text)
+            name == "course" && parent != "extensions" && "trkpt" in path -> course = finiteDouble(text)
+            name == "ele" && inTrkPtExt -> derivedEle = number(name, text)
+            name == "speed" && inTrkPtExt -> derivedSpeed = number(name, text)
+            name == "accuracy" && inTrkPtExt -> accuracy = number(name, text)
+            name == "vaccuracy" && inTrkPtExt -> verticalAccuracy = number(name, text)
+            name == "baro" && inTrkPtExt -> baro = number(name, text)
+            name == "trkpt" && isGai && parent == "unused" -> unused += UnusedReading(
                 TrackPoint(time ?: throw IllegalArgumentException("GPX unused reading without a time"), lat, lon, null, null, hr,
                     RawFix(speed, accuracy, course, ele, verticalAccuracy, baro)),
                 reason ?: throw IllegalArgumentException("GPX unused reading without a reason"),
             )
-            name == "trkpt" -> {
+            name == "trkpt" && parent == "trkseg" -> {
                 val t = time ?: throw IllegalArgumentException("GPX track point without a time")
                 val raw = RawFix(speed, accuracy, course, ele, verticalAccuracy, baro)
                 points += RawPoint(t, lat, lon, derivedSpeed ?: speed, derivedEle ?: ele, hr,
                     raw.takeUnless { it == RawFix(null, null, null, null, null, null) })
             }
             name == "trkseg" -> if (points.isNotEmpty()) segments += withMovement(points.toList(), recorded)
-            name == "trk" -> if (segments.isNotEmpty()) onTrack(Track(this.name, activity, segments.toList(), laps.sorted(), bookmarks.sortedBy { it.timeMs }, notes, rpe, timer, distanceM, unused.toList()))
+            name == "trk" -> if (segments.isNotEmpty()) tracks += Track(this.name, activity, segments.toList(), emptyList(), emptyList(), notes, rpe, timer, distanceM, unused.toList())
+            name == "gpx" -> emitTracks()
+        }
+    }
+
+    private fun emitTracks() {
+        if (tracks.size == 1) {
+            onTrack(tracks[0].copy(laps = laps.sorted(), bookmarks = bookmarks.sortedBy { it.timeMs }))
+            return
+        }
+        for (track in tracks) {
+            val startMs = track.segments.first().first().timeMs
+            val endMs = track.segments.last().last().timeMs
+            onTrack(track.copy(
+                laps = laps.filter { it in startMs..endMs }.sorted(),
+                bookmarks = bookmarks.filter { it.timeMs in startMs..endMs }.sortedBy { it.timeMs },
+            ))
         }
     }
 }
@@ -223,7 +249,7 @@ private class KmlHandler(private val onTrack: (Track) -> Unit) : TextHandler() {
     private val arrays = mutableMapOf<String, MutableList<String>>()
     private var array: String? = null
 
-    override fun start(name: String, attrs: Map<String, String>) {
+    override fun start(name: String, ns: String, attrs: Map<String, String>) {
         when (name) {
             "Placemark" -> {
                 this.name = ""
@@ -240,7 +266,7 @@ private class KmlHandler(private val onTrack: (Track) -> Unit) : TextHandler() {
         }
     }
 
-    override fun end(name: String, text: String) {
+    override fun end(name: String, ns: String, text: String) {
         when {
             name == "name" && parent == "Placemark" -> this.name = text
             name == "value" && parent == "Data" && dataName == "activityType" -> activity = text
@@ -255,14 +281,19 @@ private class KmlHandler(private val onTrack: (Track) -> Unit) : TextHandler() {
 
     private fun track() {
         require(whens.size == coords.size) { "KML track has ${whens.size} times but ${coords.size} positions" }
-        fun value(name: String, i: Int) = arrays[name]?.getOrNull(i)?.toDoubleOrNull()
+        fun value(name: String, i: Int) = arrays[name]?.getOrNull(i)?.let(::finiteDouble)
         val points = mutableListOf<RawPoint>()
         for (i in whens.indices) {
             // Sensor-only points (no fix yet) have an empty position.
             val c = coords[i].split(' ').filter { it.isNotEmpty() }
             if (c.size < 2) continue
-            val hr = value("heartrate", i) ?: value("heart_rate", i)
-            points += RawPoint(parseTime(whens[i]), c[1].toDouble(), c[0].toDouble(), value("speed", i), c.getOrNull(2)?.toDoubleOrNull(), hr?.toInt())
+            val lat = finiteDouble(c[1]) ?: throw IllegalArgumentException("KML point with a bad lat: ${c[1]}")
+            val lon = finiteDouble(c[0]) ?: throw IllegalArgumentException("KML point with a bad lon: ${c[0]}")
+            val speed = value("speed", i)
+            val ele = c.getOrNull(2)?.let(::finiteDouble)
+            val hr = (value("heartrate", i) ?: value("heart_rate", i))?.toInt()?.takeIf { it > 0 }
+            val raw = RawFix(speed, null, null, ele, null, null).takeUnless { it == RawFix(null, null, null, null, null, null) }
+            points += RawPoint(parseTime(whens[i]), lat, lon, speed, ele, hr, raw)
         }
         if (points.isNotEmpty()) segments += withMovement(points)
     }

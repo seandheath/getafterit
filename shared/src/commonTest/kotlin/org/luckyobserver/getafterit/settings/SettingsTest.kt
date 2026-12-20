@@ -1,7 +1,10 @@
 package org.luckyobserver.getafterit.settings
 
 import kotlinx.datetime.LocalDate
-import org.luckyobserver.getafterit.metrics.EffortSet
+import org.luckyobserver.getafterit.metrics.Efforts
+import org.luckyobserver.getafterit.metrics.HIKE_EFFORTS
+import org.luckyobserver.getafterit.metrics.RUN_EFFORTS
+import org.luckyobserver.getafterit.metrics.STANDARD_EFFORTS
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -18,10 +21,26 @@ class SettingsTest {
 
     @Test fun bestEffortsFollowTheActivity() {
         val s = Settings()
-        assertEquals(EffortSet.RUN, s.effortsOf("Run"))
-        assertEquals(EffortSet.HIKE, s.effortsOf("Hike"))
-        assertEquals(EffortSet.NONE, s.effortsOf("Workout"))
-        assertEquals(EffortSet.NONE, s.effortsOf("trail_running"))  // an imported type with no activity
+        assertEquals(RUN_EFFORTS, s.effortsOf("Run"))
+        assertEquals(HIKE_EFFORTS, s.effortsOf("Hike"))
+        assertEquals(Efforts.NONE, s.effortsOf("Workout"))
+        assertEquals(Efforts.NONE, s.effortsOf("trail_running"))  // an imported type with no activity
+    }
+
+    @Test fun anActivitysSectionsAreItsOwnOrderElseAll() {
+        val run = Settings().activities.first().copy(sections = listOf(ActivitySection.ZONES, ActivitySection.LAPS))
+        val s = Settings(activities = listOf(run))
+        assertEquals(listOf(ActivitySection.ZONES, ActivitySection.LAPS), s.sectionsOf("Run"))
+        assertEquals(ActivitySection.entries, s.sectionsOf("trail_running"))
+    }
+
+    @Test fun aCopyKeepsItsOriginalsBestEffortsAndSummariesLookForAddedOnes() {
+        val run = Settings().activities.first()
+        val trail = run.copy(id = "Trail", name = "Trail", copiedFrom = "Run", bestEfforts = run.bestEfforts + Efforts(listOf(3000), emptyList()))
+        val s = Settings(activities = listOf(run, trail))
+        assertEquals(RUN_EFFORTS, s.effortsOf("Run"))
+        assertEquals(true, 3000 in s.effortsOf("Trail").distancesM)
+        assertEquals(true, 3000 in s.effortsLookedFor.distancesM && STANDARD_EFFORTS.distancesM.all { it in s.effortsLookedFor.distancesM })
     }
 
     @Test fun defaultsAreValid() {
@@ -35,13 +54,22 @@ class SettingsTest {
 
     @Test fun rejectsPhoneScreensThatAreMissingMisshapenOrOffKind() {
         fun with(screens: List<List<PhoneStat>>, kind: Kind = Kind.GPS) =
-            Settings(activities = listOf(Activity("Run", "Run", 0, kind, phoneScreens = screens)))
-        val five = List(PHONE_SCREEN_STATS) { PhoneStat.TIME }
-        assertNull(with(listOf(five, five)).problem())
+            Settings(activities = listOf(Activity("Run", "Run", 0, kind, screens = screens.map { PhoneScreen(it) })))
+        val full = List(PHONE_SCREEN_STATS) { PhoneStat.TIME }
+        assertNull(with(listOf(full, full)).problem())
         assertNotNull(with(emptyList()).problem())
-        assertNotNull(with(listOf(five.drop(1))).problem())
-        assertNotNull(with(listOf(five.dropLast(1) + PhoneStat.RUNS)).problem())  // a ski stat on a GPS activity
-        assertNotNull(with(listOf(five.dropLast(1) + PhoneStat.PACE), Kind.WORKOUT).problem())
+        assertNotNull(with(listOf(full.drop(1))).problem())
+        assertNotNull(with(listOf(full.dropLast(1) + PhoneStat.RUNS)).problem())  // a ski stat on a GPS activity
+        assertNotNull(with(listOf(full.dropLast(1) + PhoneStat.PACE), Kind.WORKOUT).problem())
+    }
+
+    @Test fun needsAPhoneScreenWithARouteAndOneWithout() {
+        val full = List(PHONE_SCREEN_STATS) { PhoneStat.TIME }
+        fun with(vararg shows: RouteShow) =
+            Settings(activities = listOf(Activity("Run", "Run", 0, screens = shows.map { PhoneScreen(full, it) })))
+        assertNull(with(RouteShow.WITH_ROUTE, RouteShow.WITHOUT_ROUTE).problem())
+        assertNotNull(with(RouteShow.WITH_ROUTE).problem())
+        assertNotNull(with(RouteShow.WITHOUT_ROUTE).problem())
     }
 
     @Test fun rejectsASummaryThatIsEmptyOrOffKind() {
@@ -66,7 +94,7 @@ class SettingsTest {
 
     @Test fun aSummaryFollowsItsActivityOrElseItsKind() {
         val settings = Settings()
-        assertEquals(SummaryStat.AVG_SPEED, settings.summaryOf("Bike").first())
+        assertEquals(SummaryStat.AVG_SPEED, settings.summaryOf("Bike")[2])  // its own, not GPS's average pace
         assertEquals(defaultSummary(Kind.WORKOUT), settings.summaryOf("workout"))
         assertEquals(defaultSummary(Kind.GPS), settings.summaryOf("imported_type"))
     }
@@ -175,5 +203,14 @@ class SettingsTest {
         assertEquals(true, s.isWorkout("workout"))
         assertEquals(false, s.isWorkout("Bike"))
         assertEquals(true, Settings(activities = STARTER_ACTIVITIES.filter { it.id != "Workout" }).isWorkout("workout"))
+    }
+
+    @Test fun rejectsEmptyActivitiesMissingPickedIdAndWrongZoneCount() {
+        assertNotNull(Settings(activities = emptyList()).problem())
+        assertNotNull(Settings(activity = "missing").problem())
+        assertNotNull(Settings(zoneMethod = ZoneMethod.BPM, zoneBpm = emptyList()).problem())
+        assertNotNull(Settings(zoneMethod = ZoneMethod.PERCENT, zonePercents = listOf(50, 60)).problem())
+        assertNotNull(Settings(bookmarkNoteS = 7).problem())
+        assertNotNull(Settings(tileSource = 3).problem())
     }
 }

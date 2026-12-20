@@ -66,23 +66,50 @@ fun composeView(
     tiles: Map<TileXY, IntArray>, lines: List<Line>,
 ): IntArray {
     val rgb = IntArray(w * h)
-    for (v in 0 until h) {
-        for (u in 0 until w) {
-            val p = screenToWorld(u - w / 2.0, v - h / 2.0, heading)
-            val wx = floor(center.x + p.x).toInt()
-            val wy = floor(center.y + p.y).toInt()
-            val tile = tiles[TileXY(wx.floorDiv(TILE), wy.floorDiv(TILE))]
-            rgb[v * w + u] = if (tile != null) {
-                tile[wy.mod(TILE) * TILE + wx.mod(TILE)] and 0xFFFFFF
-            } else {
-                MISSING_RGB
+    val rad = heading * PI / 180
+    val cosH = cos(rad)
+    val sinH = sin(rad)
+    val halfW = w / 2.0
+    val halfH = h / 2.0
+
+    if (tiles.isEmpty()) {
+        rgb.fill(MISSING_RGB)
+    } else {
+        val minTx = tiles.keys.minOf { it.x }
+        val maxTx = tiles.keys.maxOf { it.x }
+        val minTy = tiles.keys.minOf { it.y }
+        val maxTy = tiles.keys.maxOf { it.y }
+        val cols = maxTx - minTx + 1
+        val rows = maxTy - minTy + 1
+        val grid = arrayOfNulls<IntArray>(cols * rows)
+        for ((k, px) in tiles) grid[(k.y - minTy) * cols + (k.x - minTx)] = px
+
+        // Trig hoisted out of the loop and tiles in a flat grid, so no pixel allocates.
+        for (v in 0 until h) {
+            val dv = v - halfH
+            val rowOff = v * w
+            val baseX = center.x - dv * sinH
+            val baseY = center.y + dv * cosH
+            for (u in 0 until w) {
+                val du = u - halfW
+                val wx = floor(baseX + du * cosH).toInt()
+                val wy = floor(baseY + du * sinH).toInt()
+                val tx = wx.floorDiv(TILE)
+                val ty = wy.floorDiv(TILE)
+                val tile = if (tx in minTx..maxTx && ty in minTy..maxTy) grid[(ty - minTy) * cols + (tx - minTx)] else null
+                rgb[rowOff + u] = if (tile != null) {
+                    tile[wy.mod(TILE) * TILE + wx.mod(TILE)] and 0xFFFFFF
+                } else {
+                    MISSING_RGB
+                }
             }
         }
     }
+
     for (line in lines) {
         val screen = line.points.map {
             val s = worldToScreen(it.x - center.x, it.y - center.y, heading)
-            Screen(s.u + w / 2.0, s.v + h / 2.0)
+            Screen(s.u + halfW, s.v + halfH)
         }
         for (i in 1 until screen.size) drawSegment(rgb, w, h, screen[i - 1], screen[i], line.rgb, line.width)
     }
@@ -90,15 +117,37 @@ fun composeView(
 }
 
 private fun drawSegment(rgb: IntArray, w: Int, h: Int, a: Screen, b: Screen, color: Int, width: Int) {
-    // Skip segments entirely off screen so long courses stay cheap.
-    if (max(a.u, b.u) < -width || min(a.u, b.u) > w + width ||
-        max(a.v, b.v) < -width || min(a.v, b.v) > h + width) return
-    val len = max(abs(b.u - a.u), abs(b.v - a.v))
+    // Clip long segments to the viewport (+ width margin) with Liang-Barsky so off-screen spans never iterate.
+    val pad = width.toDouble()
+    val minU = -pad; val maxU = w + pad
+    val minV = -pad; val maxV = h + pad
+    val du = b.u - a.u
+    val dv = b.v - a.v
+    var t0 = 0.0
+    var t1 = 1.0
+    fun clip(p: Double, q: Double): Boolean {
+        if (p == 0.0) return q >= 0.0
+        val r = q / p
+        if (p < 0.0) {
+            if (r > t1) return false
+            if (r > t0) t0 = r
+        } else {
+            if (r < t0) return false
+            if (r < t1) t1 = r
+        }
+        return true
+    }
+    if (!clip(-du, a.u - minU) || !clip(du, maxU - a.u) || !clip(-dv, a.v - minV) || !clip(dv, maxV - a.v)) return
+    val u0 = a.u + t0 * du
+    val v0 = a.v + t0 * dv
+    val u1 = a.u + t1 * du
+    val v1 = a.v + t1 * dv
+    val len = max(abs(u1 - u0), abs(v1 - v0))
     val steps = max(1, ceil(len * 2).toInt())
     val half = width / 2
     for (s in 0..steps) {
-        val cu = (a.u + (b.u - a.u) * s / steps).roundToInt()
-        val cv = (a.v + (b.v - a.v) * s / steps).roundToInt()
+        val cu = (u0 + (u1 - u0) * s / steps).roundToInt()
+        val cv = (v0 + (v1 - v0) * s / steps).roundToInt()
         for (y in cv - half until cv - half + width) {
             if (y < 0 || y >= h) continue
             for (x in cu - half until cu - half + width) {

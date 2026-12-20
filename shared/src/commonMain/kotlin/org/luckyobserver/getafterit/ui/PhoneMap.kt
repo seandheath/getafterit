@@ -71,6 +71,9 @@ typealias MapSlot = @Composable (course: CourseStore.Saved?, trail: List<LatLon>
 /** Pixels as an image to draw: ARGB, [width] by [height]. */
 expect fun imageOf(argb: IntArray, width: Int, height: Int): ImageBitmap
 
+/** Pixels ([argb], [width] by [height]) as a PNG file's bytes. */
+expect fun pngOf(argb: IntArray, width: Int, height: Int): ByteArray
+
 /** The photo in [file], upright, at least [minPx] on its shorter side where it's that big; null when it isn't an image. */
 expect fun decodeImage(file: Path, minPx: Int): ImageBitmap?
 
@@ -98,13 +101,14 @@ fun PhoneMap(
 
     // Before the first fix, show the start of the course if there is one.
     val center = fix ?: course?.course?.points?.first()
-    LaunchedEffect(center, course, trail, size) {
+    val tileKey = store.key(settings)
+    LaunchedEffect(center, course, trail, size, tileKey, settings.current.kind) {
         val c = center ?: return@LaunchedEffect
         if (size.width == 0 || size.height == 0) return@LaunchedEffect  // squeezed out, as in landscape
         val (drawn, offline) = withContext(renderer) {
-            if (store.key(settings) != decodedKey) {
+            if (tileKey != decodedKey) {
                 decoded.clear()
-                decodedKey = store.key(settings)
+                decodedKey = tileKey
             }
             render(store, settings, decoded, c, fix != null, course, trail, size, zoom, density)
         }

@@ -3,11 +3,16 @@ package org.luckyobserver.getafterit
 import org.luckyobserver.getafterit.ui.Jobs
 import org.luckyobserver.getafterit.ui.JobPlatform
 import kotlinx.coroutines.MainScope
-import android.content.Intent
+import kotlinx.coroutines.plus
 import android.app.Application
+import android.app.ForegroundServiceStartNotAllowedException
 import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.util.Log
 import kotlinx.io.files.Path
 import org.luckyobserver.getafterit.backup.Backup
+import org.luckyobserver.getafterit.Alerts
 import org.luckyobserver.getafterit.backup.SafBackup
 import org.luckyobserver.getafterit.backup.TRAIL_MAP
 import org.luckyobserver.getafterit.map.OfflineMap
@@ -54,10 +59,21 @@ class App : Application(), PeripheralHostOwner, JobPlatform {
 
     override fun onCreate() {
         super.onCreate()
+        // An error that escapes outside a coroutine closes the app, so it's shown when the app is opened again.
+        val crash = File(filesDir, "crash.txt")
+        if (crash.exists()) {
+            Alerts.report("Get After It stopped: ${crash.readText()}")
+            crash.delete()
+        }
+        val closeApp = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, e ->
+            crash.writeText(Alerts.describe(e))
+            closeApp?.uncaughtException(thread, e)
+        }
         settings = SettingsStore(Path(File(filesDir, "settings.json").path)) { backup.saveSettings() }
         runs = RunLibrary(
             Path(File(filesDir, "runs").path), { settings.get().zoneStarts(Clock.System.todayIn(TimeZone.currentSystemDefault())) },
-            { settings.get().stoppedMpsOf(it) },
+            { settings.get().stoppedMpsOf(it) }, { settings.get().effortsLookedFor },
             { backup.saveActivity(it) }, { backup.deleteActivity(it) },
         )
         courses = CourseStore(Path(filesDir.path), { name, points -> backup.saveRoute(name, points) }, { backup.deleteRoute(it) })
@@ -70,7 +86,7 @@ class App : Application(), PeripheralHostOwner, JobPlatform {
         device = appDevice(this)
         tracker = Tracker(device, settings, runs, courses, tiles, Path(filesDir.path))
         peripherals = listOf(Pebble(this, tracker))
-        jobs = Jobs(MainScope(), this, pistes, runs, backup, Path(File(filesDir, "job").path)) {
+        jobs = Jobs(MainScope() + Alerts.handler, this, pistes, runs, backup, Path(File(filesDir, "job").path)) {
             peripherals.forEach { it.settingsSaved(settings.get()) }
             tracker.updateSensors()
         }
@@ -91,7 +107,19 @@ class App : Application(), PeripheralHostOwner, JobPlatform {
 
     override fun keepRunning(busy: Boolean) {
         val service = Intent(this, JobService::class.java)
-        if (busy) startForegroundService(service) else stopService(service)
+        if (!busy) {
+            stopService(service)
+            return
+        }
+        try {
+            startForegroundService(service)
+        } catch (e: IllegalStateException) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException) {
+                Log.w("App", "Cannot start JobService from background; continuing in-process", e)
+            } else {
+                throw e
+            }
+        }
     }
 }
 

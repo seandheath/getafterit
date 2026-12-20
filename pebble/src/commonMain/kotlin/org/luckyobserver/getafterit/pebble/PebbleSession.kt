@@ -8,6 +8,7 @@ import org.luckyobserver.getafterit.peripheral.PeripheralHost
 import org.luckyobserver.getafterit.peripheral.Stats
 import kotlinx.io.Buffer
 import kotlinx.io.readByteArray
+import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -30,11 +31,12 @@ class PebbleSession(
 ) {
     private val watchMap = WatchMap(host, scope, send)
     /** Between the watchapp opening and closing on the wrist. */
-    private var open = false
+    @Volatile private var open = false
 
     init {
         // Changes made on the phone; the watch's own commands are answered as they come.
         scope.launch { host.recording.drop(1).collect { sendRunState() } }
+        scope.launch { host.ready.drop(1).collect { sendRunState() } }
         scope.launch { host.settings.drop(1).collect { send(it.toWatch()) } }
         scope.launch { host.stats.filterNotNull().collect { send(metrics(it, host.strapBpm.replayCache.firstOrNull())) } }
         // Each strap reading goes straight to the watch rather than waiting for the 5 s stats.
@@ -44,7 +46,8 @@ class PebbleSession(
 
     fun opened() {
         open = true
-        scope.launch { syncWatch(watchQueued = false) }
+        // Not that there's no run: the watch may have one of its own, which its hello says.
+        scope.launch { syncWatch(sendState = host.recording.value != null || host.ready.value) }
         host.setLive(true)
         watchMap.opened()
     }
@@ -84,44 +87,76 @@ class PebbleSession(
         if (data.containsKey(Keys.BOOKMARK)) host.bookmark(Clock.System.now().toEpochMilliseconds(), "")
         if (data.containsKey(Keys.LAP_PRESSED)) host.lap(Clock.System.now().toEpochMilliseconds())
         data[Keys.WATCH_HR]?.let { host.heartRate(it.asInt()) }
-        if (data.containsKey(Keys.HELLO)) {
-            val queued = (data[Keys.QUEUED]?.asInt() ?: 0) > 0
-            scope.launch { syncWatch(queued) }
-        }
+        val watchRun = data[Keys.RUN_AT]?.let { it.asInt().toLong() * 1000 }
+        val queued = (data[Keys.QUEUED]?.asInt() ?: 0) > 0
+        val hello = data.containsKey(Keys.HELLO)
+        // A run under way on the watch is joined below rather than stopped.
+        if (hello) scope.launch { syncWatch(sendState = !queued && watchRun == null) }
         data[Keys.WORKOUT]?.let { return receiveWorkoutPiece((it as Value.Bytes).value) }
         data[Keys.WORKOUT_END]?.let { return saveWatchWorkout(it.asInt(), stopped = data.containsKey(Keys.STOPPED)) }
+        if (data.containsKey(Keys.CMD_STOP)) return stop()
+        val run = host.recording.value
         // Keys from a newer minor of the protocol are ignored.
-        return when {
-            data.containsKey(Keys.CMD_START) -> start()
-            data.containsKey(Keys.CMD_STOP) -> stop()
-            else -> true
+        when {
+            watchRun != null && run == null -> return join(watchRun)
+            // From before the phone's last run ended, which the watch didn't hear stop while it was away, and the
+            // phone has started another since: that one stops, and the watch joins this one.
+            watchRun != null && watchRun < host.lastRunEndMs() -> scope.launch {
+                send(mapOf(Keys.RUN_STOPPED to Value.UInt8(1)))
+                sendRunState()
+            }
+            // Out of step after a time apart: no run on the watch while the phone records one, or Ready on only one
+            // of them. Not while the watch has a stopped run still to send, which may stop the phone's.
+            watchRun == null && !queued && !hello && (run != null || host.ready.value != data.containsKey(Keys.READY)) ->
+                scope.launch { sendRunState() }
         }
+        return true
     }
 
     /**
-     * Send the settings, then whether a run is in progress, unless the watch has runs to send ([watchQueued]):
-     * one it stopped while the phone was away stops the phone's too, rather than the phone starting it again.
+     * Send the settings, then with [sendState] whether a run is in progress. Not while the watch has a run of its
+     * own: one it stopped while the phone was away stops the phone's too, and one under way is joined.
      */
-    private suspend fun syncWatch(watchQueued: Boolean) {
+    private suspend fun syncWatch(sendState: Boolean) {
         send(host.settings.value.toWatch())
-        if (!watchQueued) sendRunState()
+        if (sendState) sendRunState()
     }
 
-    /** The run in progress and whether it's paused, or that none is; the watch's stopping screen waits for it. */
+    /** The run in progress and whether it's paused, or that one is set up, or neither; the watch's stopping screen waits for it. */
     private suspend fun sendRunState() {
         val run = host.recording.value
-        send(if (run == null) mapOf(Keys.RUN_STOPPED to Value.UInt8(1))
-            else mapOf(Keys.RUN_STARTED to Value.UInt8(1), Keys.RUN_PAUSED to Value.UInt8(if (run.paused) 1 else 0)))
+        send(when {
+            run != null -> mapOf(Keys.RUN_STARTED to Value.UInt8(1), Keys.RUN_PAUSED to Value.UInt8(if (run.paused) 1 else 0))
+            host.ready.value -> mapOf(Keys.READY to Value.UInt8(1)) + timerSetup()
+            else -> mapOf(Keys.RUN_STOPPED to Value.UInt8(1))
+        })
     }
 
+    /** The workout timer as set, for the watch to run from its start away from the phone. */
+    private fun timerSetup(): Message = host.settings.value.timer?.let {
+        mapOf(
+            Keys.TIMER_MODE to Value.UInt8(it.mode.ordinal),
+            Keys.TIMER_SET_WORK_S to Value.UInt32(it.workS.toLong()),
+            Keys.TIMER_SET_REST_S to Value.UInt32(it.restS.toLong()),
+            Keys.TIMER_CAP_S to Value.UInt32((it.capS ?: 0).toLong()),
+            Keys.TIMER_ROUNDS to Value.UInt16(it.rounds),
+        )
+    } ?: emptyMap()
+
     /**
-     * Going foreground from the background (app closed) is only allowed with the watch's companion association,
-     * so without it the start is refused and the watch shows its error; so is one the phone can't record.
+     * Records the watch's run from its start [atMs]: started there, perhaps away from the phone. One from before the
+     * phone's last run ended was that run, which the watch hadn't heard stop, so it's told again. Going foreground
+     * from the background (app closed) is only allowed with the watch's companion association, so without it the
+     * start is refused and the watch tries again; one the phone can't record is refused with why.
      */
-    private fun start(): Boolean {
-        if (host.recording.value == null && !paired()) return false
-        if (!host.start()) {
-            scope.launch { send(mapOf(Keys.ERROR to Value.Text("Allow location all the time for Get After It on the phone"))) }
+    private fun join(atMs: Long): Boolean {
+        if (atMs < host.lastRunEndMs()) {
+            scope.launch { sendRunState() }
+            return true
+        }
+        if (!paired()) return false
+        if (!host.start(atMs)) {
+            scope.launch { send(mapOf(Keys.ERROR to Value.Text(CANT_RECORD))) }
             return false
         }
         scope.launch { sendRunState() }
@@ -138,6 +173,7 @@ class PebbleSession(
     private val workoutUpload = Buffer()
 
     private fun receiveWorkoutPiece(piece: ByteArray): Boolean {
+        if (piece.size < 2) return false
         val offset = (piece[0].toInt() and 0xFF) or (piece[1].toInt() and 0xFF shl 8)
         if (offset == 0) workoutUpload.clear()
         // A piece out of order means one was lost: refused, so the watch sends the workout again from the start.
@@ -163,14 +199,28 @@ class PebbleSession(
         // The watch has the name in capitals; a deleted activity keeps the name the watch had.
         val activity = host.settings.value.activities.find { it.name.uppercase() == name }?.name ?: name
         // Stopped on the watch while the phone was away: the phone stops too, at the watch's stop.
-        host.backfill(activity, log, stopped)
+        if (!host.backfill(activity, log, stopped)) {
+            scope.launch { send(mapOf(Keys.ERROR to Value.Text(CANT_RECORD))) }
+            return false
+        }
         if (stopped) scope.launch { sendRunState() }
         return true
     }
 }
 
-/** The run's totals for the watch, with pace left out while stopped; heart rate only from the [strapHr], as the watch has its own. */
-private fun metrics(stats: Stats, strapHr: Int?): Message = buildMap {
+private const val CANT_RECORD = "Allow location all the time for Get After It on the phone"
+
+/**
+ * The run's totals for the watch, as the phone's screen showed them when they were worked out, with when it next
+ * ticks; pace left out while stopped; heart rate only from the [strapHr], as the watch has its own.
+ */
+private fun metrics(totals: Stats, strapHr: Int?): Message = buildMap {
+    // The screen ticks on whole seconds of the clock; the totals go out as soon as they're worked out.
+    val tickMs = totals.atMs / 1000 * 1000
+    val stats = totals.at(tickMs)
+    put(Keys.TIME_NEXT_MS, Value.UInt16((tickMs + 1000 - totals.atMs).toInt()))
+    // Just after the start, the screen shows 0 still at its next tick, as less than a second has gone by then.
+    put(Keys.TIME_S, Value.UInt32(totals.at(tickMs + 1000).timeMs / 1000))
     stats.paceSKm?.let { put(Keys.PACE_CURRENT, Value.UInt16(it.coerceIn(0, 3600))) }
     put(Keys.TIME, Value.UInt32(stats.movingMs / 1000))
     put(Keys.DISTANCE, Value.UInt32(stats.distM))
@@ -183,7 +233,7 @@ private fun metrics(stats: Stats, strapHr: Int?): Message = buildMap {
     put(Keys.SKI_TOP, Value.UInt16((stats.topMps * 100).roundToInt()))
     put(Keys.SKI_STATE, Value.UInt8(stats.skiState.ordinal))
     put(Keys.LAP, Value.UInt16(stats.lap))
-    put(Keys.LAP_S, Value.UInt32((stats.elapsedMs - stats.lapStartMs) / 1000))
+    put(Keys.LAP_S, Value.UInt32((stats.timeMs - stats.lapStartMs) / 1000))
     put(Keys.LAP_START_M, Value.UInt32(stats.lapStartM))
     put(Keys.LAP_START_MOVING_S, Value.UInt32(stats.lapStartMovingMs / 1000))
     stats.lastLap?.let {
@@ -200,6 +250,13 @@ private fun metrics(stats: Stats, strapHr: Int?): Message = buildMap {
         put(Keys.TIMER_LEFT_S, Value.Int32(it.leftMs?.let { ms -> ((ms + 999) / 1000).toInt() } ?: -1))
         put(Keys.TIMER_ROUND_S, Value.UInt32(it.roundMs / 1000))
         put(Keys.TIMER_WORK_S, Value.UInt32(it.workMs / 1000))
+        it.timer?.let { set ->
+            put(Keys.TIMER_MODE, Value.UInt8(set.mode.ordinal))
+            put(Keys.TIMER_SET_WORK_S, Value.UInt32(set.workS.toLong()))
+            put(Keys.TIMER_SET_REST_S, Value.UInt32(set.restS.toLong()))
+            put(Keys.TIMER_CAP_S, Value.UInt32((set.capS ?: 0).toLong()))
+            put(Keys.TIMER_DONE_WORK_S, Value.UInt32(it.doneWorkMs / 1000))
+        }
     }
     stats.zoneMs.takeIf { it.isNotEmpty() }?.map { it / 1000 }?.let { zones ->
         put(Keys.ZONE_NOW_S, Value.UInt32(stats.zoneNowMs / 1000))

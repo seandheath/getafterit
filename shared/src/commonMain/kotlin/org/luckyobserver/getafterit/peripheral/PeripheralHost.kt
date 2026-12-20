@@ -12,7 +12,9 @@ import org.luckyobserver.getafterit.metrics.HeartRateLog
 import org.luckyobserver.getafterit.metrics.SkiRun
 import org.luckyobserver.getafterit.metrics.SkiState
 import org.luckyobserver.getafterit.recording.Phase
+import org.luckyobserver.getafterit.settings.WorkoutTimer
 import org.luckyobserver.getafterit.settings.Settings
+import kotlin.time.Clock
 
 /**
  * What the phone offers a peripheral, such as a watch: the activity being recorded, and the actions a
@@ -23,6 +25,8 @@ interface PeripheralHost {
     val settings: StateFlow<Settings>
     /** The run in progress, or null. */
     val recording: StateFlow<Recording?>
+    /** Set up and waiting for Start, with no run in progress. */
+    val ready: StateFlow<Boolean>
     /** The run's totals every few seconds; null until the first, and after it stops. */
     val stats: StateFlow<Stats?>
     /** The last GPS fix, while the GPS runs. */
@@ -36,10 +40,15 @@ interface PeripheralHost {
     fun setLive(live: Boolean)
     /** Picks the activity to record next. */
     fun pick(activityId: String)
-    /** Starts recording; does nothing during a run. False when the phone may not use location all the time, so can't record. */
-    fun start(): Boolean
-    /** Saves the run in progress, if any; returns once it's saved. */
-    suspend fun stop()
+    /**
+     * Starts recording from [atMs], earlier for a run a peripheral started while the phone couldn't hear; does nothing
+     * during a run. False when the phone may not use location all the time, so can't record.
+     */
+    fun start(atMs: Long = Clock.System.now().toEpochMilliseconds()): Boolean
+    /** When the last saved run ended (wall clock ms), 0 for none: a peripheral's run started before then was that one. */
+    fun lastRunEndMs(): Long
+    /** Saves the run in progress, if any; returns its saved GPX file name once saved, or null. */
+    suspend fun stop(): String?
     fun setPaused(paused: Boolean)
     fun bookmark(timeMs: Long, note: String)
     /** Starts a new lap at [timeMs]. */
@@ -49,10 +58,11 @@ interface PeripheralHost {
     /** A reading from the peripheral's own heart rate sensor, recorded while the strap has none. */
     fun heartRate(bpm: Int)
     /**
-     * Fills [log] into the run being recorded, or the saved run of [activityName] it overlaps, and if the
-     * peripheral [stopped] the run while the phone couldn't hear, stops it there.
+     * Fills [log] into the run being recorded, or the saved run of [activityName] it overlaps, else records it as
+     * a run of its own; if the peripheral [stopped] the run while the phone couldn't hear, stops it there. False
+     * when it needed recording and the phone can't record.
      */
-    suspend fun backfill(activityName: String, log: HeartRateLog, stopped: Boolean)
+    suspend fun backfill(activityName: String, log: HeartRateLog, stopped: Boolean): Boolean
     /**
      * The map around [at], as the phone draws it (tiles, route and trail), turned [headingDeg] from north and moved
      * [scrollX], [scrollY] screen pixels from [at]; null when no tiles could be had, usually without signal.
@@ -73,7 +83,7 @@ data class Stats(
     val paceSKm: Int?,
     val gainM: Long,
     val lossM: Long,
-    /** Since the start, pauses included, as History counts a workout's time. */
+    /** Since the start, pauses included. */
     val elapsedMs: Long,
     /** From the strap when it's fresh, else the peripheral's sensor. */
     val hr: Int?,
@@ -85,12 +95,12 @@ data class Stats(
     val descentM: Long,
     val topMps: Double,
     val skiState: SkiState,
-    /** The lap under way, from 1, and where it started: [elapsedMs], distance and [movingMs] by then. */
+    /** The lap under way, from 1, and where it started: [timeMs], distance and [movingMs] by then. */
     val lap: Int,
     val lapStartMs: Long,
     val lapStartM: Long,
     val lapStartMovingMs: Long,
-    /** The lap before, once there is one: its time (pauses included), distance and moving time. */
+    /** The lap before, once there is one: its time (pauses left out), distance and moving time. */
     val lastLap: LapTotals?,
     /** The moving time at the start of the split (km or mile, by the units) under way, and the last whole split's. */
     val splitStartMovingMs: Long,
@@ -117,6 +127,8 @@ data class Stats(
     val moving: Boolean = false,
     val zone: Int? = null,
     val paused: Boolean = false,
+    /** Since the start, pauses left out: the workout's time, as History and the watch count it. */
+    val timeMs: Long,
 ) {
     /** These numbers at [nowMs], the times counted on from [atMs]; elapsed time counts through pauses. */
     fun at(nowMs: Long): Stats {
@@ -125,10 +137,11 @@ data class Stats(
         return copy(
             atMs = nowMs,
             elapsedMs = elapsedMs + since,
+            timeMs = timeMs + if (paused) 0 else since,
             movingMs = movingMs + movingSince,
             zoneMs = zoneMs.mapIndexed { i, ms -> if (i == zone) ms + since else ms },
             zoneNowMs = zoneNowMs + if (zone != null) since else 0,
-            timer = if (paused) timer else timer?.let { t ->
+            timer = if (paused || timer?.phase == Phase.DONE) timer else timer?.let { t ->
                 t.copy(
                     leftMs = t.leftMs?.let { maxOf(0, it - since) },
                     roundMs = t.roundMs + since,
@@ -141,11 +154,15 @@ data class Stats(
 
 /**
  * A workout timer's round (of [rounds], 0 for no limit), phase, ms left in the phase (null when nothing ends it),
- * ms into the round and the work so far.
+ * ms into the round and the work so far; with the [timer] itself and the finished rounds' work, for a peripheral
+ * to run it on while the phone can't reach it.
  */
-data class TimerStats(val round: Int, val rounds: Int, val phase: Phase, val leftMs: Long?, val roundMs: Long, val workMs: Long)
+data class TimerStats(
+    val round: Int, val rounds: Int, val phase: Phase, val leftMs: Long?, val roundMs: Long, val workMs: Long,
+    val timer: WorkoutTimer? = null, val doneWorkMs: Long = 0,
+)
 
-/** A finished lap's time, pauses included, its distance and its moving time. */
+/** A finished lap's time, pauses left out, its distance and its moving time. */
 data class LapTotals(val s: Long, val m: Long, val movingS: Long)
 
 /** A drawn map: [rgb] pixels (0xRRGGBB), [width] by [height], turned [headingDeg] from north. */

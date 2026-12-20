@@ -35,6 +35,13 @@ kotlin {
         commonTest.dependencies {
             implementation(kotlin("test"))
         }
+        // Screens rendered on the JVM to PNGs (make shot), with no emulator or device.
+        androidUnitTest.dependencies {
+            implementation("org.robolectric:robolectric:4.18.1")
+            implementation("io.github.takahirom.roborazzi:roborazzi-compose:1.82.0")
+            implementation("androidx.compose.ui:ui-test-junit4:1.11.1")
+            implementation("androidx.compose.ui:ui-test-manifest:1.11.1")
+        }
     }
 }
 
@@ -52,4 +59,14 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+}
+
+// The screenshot "tests" (ui/Shots.kt) only draw, so they run alone, with -Pshots (make shot).
+tasks.withType<Test>().configureEach {
+    if (!project.hasProperty("shots")) filter.excludeTestsMatching("*.Shots")
+    // Roborazzi only writes images when told to record.
+    systemProperty("roborazzi.test.record", "true")
 }

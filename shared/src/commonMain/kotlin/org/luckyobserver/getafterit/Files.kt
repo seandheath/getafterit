@@ -29,7 +29,8 @@ internal fun Path.deleteRecursively() {
 internal fun Path.readText(): String = SystemFileSystem.source(this).buffered().use { it.readString() }
 
 /** The lines, without the empty one after the last line break. */
-internal fun Path.readLines(): List<String> = readText().removeSuffix("\n").let { if (it.isEmpty()) emptyList() else it.split("\n") }
+internal fun Path.readLines(): List<String> =
+    readText().replace("\r\n", "\n").removeSuffix("\n").let { if (it.isEmpty()) emptyList() else it.split("\n") }
 
 /** The lines one at a time, for files too big to read whole. */
 internal fun <T> Path.useLines(block: (Sequence<String>) -> T): T =
@@ -42,9 +43,16 @@ internal fun Path.appendText(text: String) = SystemFileSystem.sink(this, append 
 /** Writes beside the file and moves it over, so a crash mid-write leaves the old file whole. */
 internal fun Path.writeTextAtomically(text: String) {
     val temp = Path("$this.tmp")
-    temp.writeText(text)
-    SystemFileSystem.atomicMove(temp, this)
+    try {
+        temp.writeText(text)
+        SystemFileSystem.atomicMove(temp, this)
+    } finally {
+        temp.delete()
+    }
 }
 
 /** When the file was last written, in ms since the epoch; kotlinx-io doesn't say. */
 internal expect fun Path.lastModifiedMs(): Long
+
+/** The file's SHA-256, in hex. */
+internal expect fun Path.sha256(): String

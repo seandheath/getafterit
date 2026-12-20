@@ -28,4 +28,10 @@ class HeartRateMeasurementTest {
     @Test fun contactNotReportedStillTrusted() {
         assertEquals(75, HeartRateMeasurement.parse(bytes(0x00, 75)))
     }
+
+    @Test fun shortPacketsReturnNull() {
+        assertNull(HeartRateMeasurement.parse(byteArrayOf()))
+        assertNull(HeartRateMeasurement.parse(bytes(0x00)))
+        assertNull(HeartRateMeasurement.parse(bytes(0x01, 142)))
+    }
 }

@@ -66,60 +66,88 @@ object OfflineMap {
         return StoredFile(name.readText(), bytes, name.lastModified())
     }
 
+    // Held for a whole import, which can take minutes, so two never share a .part; the renderer's lock is
+    // taken only to swap the result in, so maps keep drawing meanwhile.
+    private val importing = Any()
+
     /** Copies a picked .map, or the .map inside a picked .zip, into app storage. */
-    @Synchronized
-    fun importMap(context: Context, uri: Uri) {
+    fun importMap(context: Context, uri: Uri) = synchronized(importing) {
         val name = displayName(context, uri)
         val target = mapFile(context)
         target.parentFile!!.mkdirs()
         val tmp = File(target.path + ".part")
-        context.contentResolver.openInputStream(uri)!!.use { input ->
-            if (name.endsWith(".zip", ignoreCase = true)) {
-                ZipInputStream(input).use { zip ->
-                    while (true) {
-                        val entry = zip.nextEntry ?: throw IllegalArgumentException("$name contains no .map file")
-                        if (!entry.isDirectory && entry.name.endsWith(".map", ignoreCase = true)) break
+        try {
+            context.contentResolver.openInputStream(uri)!!.use { input ->
+                if (name.endsWith(".zip", ignoreCase = true)) {
+                    ZipInputStream(input).use { zip ->
+                        while (true) {
+                            val entry = zip.nextEntry ?: throw IllegalArgumentException("$name contains no .map file")
+                            if (!entry.isDirectory && entry.name.endsWith(".map", ignoreCase = true)) break
+                        }
+                        tmp.outputStream().use { zip.copyTo(it) }
                     }
-                    tmp.outputStream().use { zip.copyTo(it) }
+                } else {
+                    require(name.endsWith(".map", ignoreCase = true)) { "Pick a .map file or the .zip it came in" }
+                    tmp.outputStream().use { input.copyTo(it) }
                 }
-            } else {
-                require(name.endsWith(".map", ignoreCase = true)) { "Pick a .map file or the .zip it came in" }
-                tmp.outputStream().use { input.copyTo(it) }
             }
+            // Opening it checks it really is a Mapsforge map before replacing the old one.
+            MapFile(tmp).close()
+            synchronized(this) {
+                if (!tmp.renameTo(target)) throw IOException("could not save $target")
+                File(dir(context), "map.name").writeText(name.substringBeforeLast('.'))
+                version++
+            }
+        } finally {
+            tmp.delete()
         }
-        // Opening it checks it really is a Mapsforge map before replacing the old one.
-        MapFile(tmp).close()
-        if (!tmp.renameTo(target)) throw IOException("could not save $target")
-        File(dir(context), "map.name").writeText(name.substringBeforeLast('.'))
-        version++
         context.backup.saveOfflineMap()
     }
 
     /** Extracts a picked style .zip (e.g. Elevate) into app storage. */
-    @Synchronized
-    fun importTheme(context: Context, uri: Uri) {
+    fun importTheme(context: Context, uri: Uri) = synchronized(importing) {
         val name = displayName(context, uri)
         require(name.endsWith(".zip", ignoreCase = true)) { "Pick the style's .zip file" }
-        val target = themeDir(context)
-        target.deleteRecursively()
-        target.mkdirs()
-        context.contentResolver.openInputStream(uri)!!.use { unzip(it, target) }
-        requireNotNull(themeXml(context)) { "$name contains no style .xml" }
-        File(dir(context), "theme.name").writeText(name.substringBeforeLast('.'))
-        version++
+        val base = dir(context).apply { mkdirs() }
+        val staging = File(base, "theme.part")
+        val old = File(base, "theme.old")
+        staging.deleteRecursively()
+        try {
+            staging.mkdirs()
+            context.contentResolver.openInputStream(uri)!!.use { unzip(it, staging) }
+            requireNotNull(themeXmlIn(staging)) { "$name contains no style .xml" }
+            synchronized(this) {
+                val target = themeDir(context)
+                old.deleteRecursively()
+                if (target.exists() && !target.renameTo(old)) throw IOException("could not replace $target")
+                if (!staging.renameTo(target)) {
+                    if (!target.exists() && old.exists()) old.renameTo(target)
+                    throw IOException("could not save $target")
+                }
+                old.deleteRecursively()
+                File(base, "theme.name").writeText(name.substringBeforeLast('.'))
+                version++
+            }
+        } finally {
+            staging.deleteRecursively()
+        }
         context.backup.saveOfflineMap()
     }
 
-    @Synchronized
     fun clearTheme(context: Context) {
-        themeDir(context).deleteRecursively()
-        version++
+        synchronized(this) {
+            themeDir(context).deleteRecursively()
+            File(dir(context), "theme.name").delete()
+            version++
+        }
         context.backup.saveOfflineMap()
     }
 
     /** The style's main .xml: the shallowest one in the extracted zip. */
-    private fun themeXml(context: Context): File? =
-        themeDir(context).walkTopDown()
+    private fun themeXml(context: Context): File? = themeXmlIn(themeDir(context))
+
+    private fun themeXmlIn(root: File): File? =
+        root.walkTopDown()
             .filter { it.isFile && it.extension.equals("xml", ignoreCase = true) }
             .minByOrNull { it.path.count { c -> c == '/' } }
 

@@ -193,4 +193,29 @@ class CourseTest {
         assertTrue(line(0.0, 0.005, 0.0).closed)
         assertFalse(line(0.0, 0.005).closed)
     }
+
+    @Test fun backtrackingOver50mOnMultiLapLoopStaysOnCurrentLap() {
+        val course = loop(0.005)
+        // Advance ~334 m up the west side on lap 1.
+        course.progress(LatLon(45.001, -122.0), 3)
+        course.progress(LatLon(45.002, -122.0), 3)
+        course.progress(LatLon(45.003, -122.0), 3)
+        // Detour off-course and rejoin >200 m back on lap 1: must stay on lap 1, not skip to lap 2.
+        assertTrue(course.progress(LatLon(45.002, -122.002), 3).offCourse)
+        val back = course.progress(LatLon(45.001, -122.0), 3)
+        assertFalse(back.offCourse)
+        assertEquals(1, back.lap)
+    }
+
+    @Test fun parsesSplitEleTextAndIgnoresNestedEle() {
+        val xml = """<gpx xmlns:gai="urn:getafterit"><trk><trkseg>
+            <trkpt lat="45.0" lon="-122.0"><ele>10<![CDATA[0.5]]></ele><extensions><gai:ele>999</gai:ele></extensions></trkpt>
+            <trkpt lat="45.001" lon="-122.0"><ele>12<![CDATA[0.5]]></ele></trkpt>
+            </trkseg></trk></gpx>"""
+        assertEquals(listOf(100.5, 120.5), parseGpx(xml).eleM)
+    }
+
+    @Test fun haversineHandlesAntipodalPointsWithoutNan() {
+        assertTrue(haversine(LatLon(0.0, 0.0), LatLon(0.0, 180.0)).isFinite())
+    }
 }

@@ -14,6 +14,7 @@ import kotlinx.datetime.atStartOfDayIn
 import kotlinx.datetime.toNSDate
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
+import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
 import platform.Foundation.NSCalendar
@@ -30,7 +31,12 @@ import platform.Foundation.dateWithTimeIntervalSince1970
 @Composable
 actual fun BackHandler(enabled: Boolean, onBack: () -> Unit) = Unit
 
-actual fun imageOf(argb: IntArray, width: Int, height: Int): ImageBitmap {
+actual fun imageOf(argb: IntArray, width: Int, height: Int): ImageBitmap = skiaImage(argb, width, height).toComposeImageBitmap()
+
+actual fun pngOf(argb: IntArray, width: Int, height: Int): ByteArray =
+    skiaImage(argb, width, height).encodeToData(EncodedImageFormat.PNG)!!.bytes
+
+private fun skiaImage(argb: IntArray, width: Int, height: Int): Image {
     // Little-endian ARGB ints are B, G, R, A bytes.
     val bytes = ByteArray(argb.size * 4)
     for ((i, c) in argb.withIndex()) {
@@ -40,7 +46,6 @@ actual fun imageOf(argb: IntArray, width: Int, height: Int): ImageBitmap {
         bytes[i * 4 + 3] = (c ushr 24).toByte()
     }
     return Image.makeRaster(ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL), bytes, width * 4)
-        .toComposeImageBitmap()
 }
 
 private fun NSDate.written(date: NSDateFormatterStyle, time: NSDateFormatterStyle) =

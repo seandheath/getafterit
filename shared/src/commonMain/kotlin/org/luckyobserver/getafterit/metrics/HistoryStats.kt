@@ -25,7 +25,7 @@ data class Totals(val count: Int, val movingMs: Long, val distM: Double, val gai
 /** [isWorkout] says which activity types are workouts, whose time is their elapsed time. */
 fun totals(runs: List<RunSummary>, isWorkout: (String) -> Boolean) = Totals(
     count = runs.size,
-    movingMs = runs.sumOf { if (isWorkout(it.activity)) it.elapsedMs else it.movingMs },
+    movingMs = runs.sumOf { if (isWorkout(it.activity)) it.timeMs else it.movingMs },
     distM = runs.sumOf { it.distM },
     gainM = runs.sumOf { it.gainM },
 )
@@ -77,7 +77,7 @@ fun skiDays(runs: List<RunSummary>, isSki: (String) -> Boolean, zone: TimeZone):
             title = p.first().title,
             activity = p.first().activity,
             startMs = p.first().startMs,
-            elapsedMs = p.last().startMs + p.last().elapsedMs - p.first().startMs,
+            elapsedMs = p.maxOf { it.startMs + it.elapsedMs } - p.first().startMs,
             movingMs = p.sumOf { it.movingMs },
             distM = p.sumOf { it.downhillM },
             gainM = 0.0,
@@ -103,16 +103,16 @@ fun skiDays(runs: List<RunSummary>, isSki: (String) -> Boolean, zone: TimeZone):
             zoneMs = p.map { it.zoneMs }.reduce { a, b -> a.zip(b, Long::plus) },
             zoneStarts = p.first().zoneStarts,
             stoppedMps = p.first().stoppedMps,
-            rpe = null,
-            speedCv = null,
-            decouplingPct = null,
-            hrByPace = emptyMap(),
+            rpe = p.first().rpe,
             farthestM = p.map { it.farthestM }.reduce { a, b -> a + b.mapValues { (k, v) -> maxOf(v, a[k] ?: v) } },
             bestClimbRateMh = p.mapNotNull { it.bestClimbRateMh }.maxOrNull(),
             climbingHr = null,
             // A ski day keeps its notes in its first part.
             notes = p.first().notes,
             centre = p.mapNotNull { it.centre }.takeIf { it.isNotEmpty() }?.let { at -> LatLon(at.map { it.lat }.average(), at.map { it.lon }.average()) },
+            timeMs = p.sumOf { it.timeMs },
+            outline = outline(p.flatMap { it.outline }),
+            efforts = p.first().efforts,
             parts = p.map { it.file },
         )
     }
@@ -133,14 +133,14 @@ data class SetRecord(val of: RecordOf, val target: Int, val value: Double)
 
 /**
  * The records [run] set: each figure where it beat every one of [earlier] (its type's activities before it) that has
- * it. [kind] picks the figures, and [efforts] the best efforts; the farthest in a time counts for runs and rides.
+ * it. [kind] picks the figures, and [efforts] the best efforts; the farthest in a time counts with best distances.
  */
-fun recordsSet(run: RunSummary, earlier: List<RunSummary>, kind: Kind, efforts: EffortSet): List<SetRecord> {
+fun recordsSet(run: RunSummary, earlier: List<RunSummary>, kind: Kind, efforts: Efforts): List<SetRecord> {
     fun figure(of: RecordOf, target: Int = 0, value: (RunSummary) -> Double?) = Triple(of, target, value)
     val figures = when (kind) {
         Kind.GPS -> efforts.distancesM.map { m -> figure(RecordOf.DISTANCE_TIME, m) { it.bestDistances[m]?.toDouble() } } +
             efforts.climbsM.map { m -> figure(RecordOf.CLIMB_TIME, m) { it.bestClimbs[m]?.toDouble() } } +
-            (if (efforts == EffortSet.RUN || efforts == EffortSet.BIKE) FARTHEST_MINUTES else emptyList())
+            (if (efforts.distancesM.isNotEmpty()) FARTHEST_MINUTES else emptyList())
                 .map { min -> figure(RecordOf.FARTHEST, min) { it.farthestM[min] } } +
             listOf(figure(RecordOf.DISTANCE) { it.distM }, figure(RecordOf.CLIMB) { it.gainM }, figure(RecordOf.MOVING_TIME) { it.movingMs.toDouble() })
         Kind.SKI -> listOf(
@@ -148,7 +148,7 @@ fun recordsSet(run: RunSummary, earlier: List<RunSummary>, kind: Kind, efforts: 
             figure(RecordOf.RUNS) { it.skiRuns.toDouble() }, figure(RecordOf.LONGEST_RUN) { it.longestRunM },
             figure(RecordOf.TALLEST_RUN) { it.tallestRunM }, figure(RecordOf.PEAK_ALTITUDE) { it.maxEleM },
         )
-        Kind.WORKOUT -> listOf(figure(RecordOf.WORKOUT_TIME) { it.elapsedMs.toDouble() }, figure(RecordOf.AVG_HR) { it.avgHr?.toDouble() })
+        Kind.WORKOUT -> listOf(figure(RecordOf.WORKOUT_TIME) { it.timeMs.toDouble() }, figure(RecordOf.AVG_HR) { it.avgHr?.toDouble() })
     }
     return figures.mapNotNull { (of, target, value) ->
         val mine = value(run)?.takeIf { it > 0 } ?: return@mapNotNull null
@@ -169,11 +169,11 @@ class Records(runs: List<RunSummary>, isWorkout: (String) -> Boolean, isSki: (St
     val longestRun = ski.maxByOrNull { it.longestRunM }?.takeIf { it.longestRunM > 0 }
     val tallestRun = ski.maxByOrNull { it.tallestRunM }?.takeIf { it.tallestRunM > 0 }
     val peakAltitude = ski.filter { it.maxEleM != null }.maxByOrNull { it.maxEleM!! }
-    val longestWorkout = workouts.maxByOrNull { it.elapsedMs }?.takeIf { it.elapsedMs > 0 }
+    val longestWorkout = workouts.maxByOrNull { it.timeMs }?.takeIf { it.timeMs > 0 }
     val highestAvgHr = workouts.filter { it.avgHr != null }.maxByOrNull { it.avgHr!! }
     val longest = moving.maxByOrNull { it.distM }?.takeIf { it.distM > 0 }
     val mostClimb = moving.maxByOrNull { it.gainM }?.takeIf { it.gainM > 0 }
     val longestTime = moving.maxByOrNull { it.movingMs }?.takeIf { it.movingMs > 0 }
     /** Fastest average pace over at least 5 km, so a jog to the corner doesn't count. */
-    val fastest = moving.filter { it.distM >= 5000 }.minByOrNull { it.movingMs / it.distM }
+    val fastest = moving.filter { it.distM >= 5000 && it.movingMs > 0 }.minByOrNull { it.movingMs / it.distM }
 }

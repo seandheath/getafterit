@@ -1,5 +1,14 @@
 # Changelog
 
+## release-0.3.13 (2026-12-20)
+
+- Start screen: the phone, watch and GPS status as small pills, and the activity in a card tinted with its colour, with its route or timer; a workout's timer drawn to scale below
+- GPS accuracy shown as just the distance, such as ±19 ft
+- Settings opens as a list of topics, each saying how it's set, with the watch and backup showing whether they're working; each opens its own page
+- The heart rate zone method buttons fit on one line
+- The watch gets each activity's colour; update the watch app to 0.4.8 with it
+- A workout stopped before its location was found is still saved, and a watch's workout recorded away from the phone is saved on its own
+
 ## release-0.3.12 (2026-12-15)
 
 - The recording screen's timers (time, moving time, lap, split, heart rate zones and the workout timer) count up one second at a time, and stop at once on Pause.

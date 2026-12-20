@@ -159,9 +159,9 @@ class GpsShown(val headline: String, val detail: String?, val color: Color, val 
 fun gpsShown(gps: Gps?, miles: Boolean): GpsShown {
     val accuracy = gps?.accuracyM?.let { "±" + formatElevation(it.roundToLong(), miles) }
     return when {
-        gps == null -> GpsShown("Searching for GPS", "No fix yet", Status.BROKEN.color, searching = true)
-        gps.usable -> GpsShown("GPS locked", "$accuracy accuracy", Status.WORKING.color, searching = false)
-        else -> GpsShown("GPS acquiring", accuracy?.let { "$it accuracy" }, GPS_ROUGH, searching = false)
+        gps == null -> GpsShown("Searching for GPS", null, Status.BROKEN.color, searching = true)
+        gps.usable -> GpsShown("GPS locked", accuracy, Status.WORKING.color, searching = false)
+        else -> GpsShown("GPS acquiring", accuracy, GPS_ROUGH, searching = false)
     }
 }
 

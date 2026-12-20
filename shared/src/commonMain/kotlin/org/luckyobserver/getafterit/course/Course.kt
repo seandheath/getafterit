@@ -33,24 +33,46 @@ fun parseGpx(xml: String): Course {
     val track = mutableListOf<Pair<LatLon, Double?>>()
     val route = mutableListOf<Pair<LatLon, Double?>>()
     var into: MutableList<Pair<LatLon, Double?>>? = null  // the list of the point being read
+    val path = ArrayDeque<String>()
+    var readingEle = false
+    val eleText = StringBuilder()
     val reader = xmlStreaming.newGenericReader(xml)
     while (reader.hasNext()) {
-        val event = reader.next()
-        if (event == EventType.END_ELEMENT && reader.localName in setOf("trkpt", "rtept")) into = null
-        if (event != EventType.START_ELEMENT) continue
-        when (reader.localName) {
-            "trkpt", "rtept" -> {
-                into = if (reader.localName == "trkpt") track else route
-                val attrs = reader.attributes()
-                val lat = attrs["lat"]?.toDoubleOrNull()
-                val lon = attrs["lon"]?.toDoubleOrNull()
-                require(lat != null && lon != null) { "GPX point has invalid lat/lon: ${reader.localName}" }
-                into += LatLon(lat, lon) to null
+        when (reader.next()) {
+            EventType.START_ELEMENT -> {
+                val parent = path.lastOrNull()
+                val name = reader.localName
+                when {
+                    name == "trkpt" || name == "rtept" -> {
+                        into = if (name == "trkpt") track else route
+                        val attrs = reader.attributes()
+                        val lat = attrs["lat"]?.toDoubleOrNull()?.takeIf { it.isFinite() }
+                        val lon = attrs["lon"]?.toDoubleOrNull()?.takeIf { it.isFinite() }
+                        require(lat != null && lon != null) { "GPX point has invalid lat/lon: $name" }
+                        into += LatLon(lat, lon) to null
+                    }
+                    name == "ele" && into != null && (parent == "trkpt" || parent == "rtept") -> {
+                        readingEle = true
+                        eleText.clear()
+                    }
+                }
+                path.addLast(name)
             }
-            "ele" -> if (into != null && reader.next() == EventType.TEXT) {
-                val ele = reader.text.trim().toDoubleOrNull() ?: throw IllegalArgumentException("GPX point has invalid ele: ${reader.text}")
-                into[into.lastIndex] = into.last().first to ele
+            EventType.TEXT, EventType.CDSECT, EventType.ENTITY_REF -> if (readingEle) eleText.append(reader.text)
+            EventType.END_ELEMENT -> {
+                val name = reader.localName
+                path.removeLastOrNull()
+                if (readingEle && name == "ele") {
+                    readingEle = false
+                    val raw = eleText.toString().trim()
+                    val ele = raw.toDoubleOrNull()?.takeIf { it.isFinite() }
+                        ?: throw IllegalArgumentException("GPX point has invalid ele: $raw")
+                    into!![into.lastIndex] = into.last().first to ele
+                } else if (name == "trkpt" || name == "rtept") {
+                    into = null
+                }
             }
+            else -> {}
         }
     }
     val points = if (track.size >= 2) track else route
@@ -112,8 +134,9 @@ class Course(val points: List<LatLon>, val eleM: List<Double>? = null) {
 
     // Searches each lap's copy of the route that overlaps minAlong..maxAlong. Where legs overlap, as on an
     // out-and-back or at a lap's line, the nearest within TIE_M are equally likely, and the runner is on the
-    // first of them: they get to the later ones by running.
-    private fun nearest(p: LatLon, minAlong: Double, maxAlong: Double): Hit? {
+    // first of them (or the latest when backtracking): they get to the later ones by running.
+    private fun nearest(p: LatLon, minAlong: Double, maxAlong: Double, preferLatest: Boolean = false): Hit? {
+        if (maxAlong <= minAlong) return null
         val hits = mutableListOf<Hit>()
         for (lap in floor(max(0.0, minAlong) / totalM).toInt() until ceil(maxAlong / totalM).toInt()) {
             val start = lap * totalM
@@ -125,7 +148,8 @@ class Course(val points: List<LatLon>, val eleM: List<Double>? = null) {
             }
         }
         val off = hits.minOfOrNull { it.off } ?: return null
-        return hits.filter { it.off <= off + TIE_M }.minBy { it.along }
+        val tied = hits.filter { it.off <= off + TIE_M }
+        return if (preferLatest) tied.maxBy { it.along } else tied.minBy { it.along }
     }
 
     /** Starts again from the route's start, for a new run. */
@@ -139,9 +163,15 @@ class Course(val points: List<LatLon>, val eleM: List<Double>? = null) {
      */
     fun progress(p: LatLon, laps: Int?): Progress {
         val end = laps?.let { it * totalM } ?: Double.MAX_VALUE
-        // Failing that, only forwards, as far as the next lap: the start of an earlier lap is just as near.
-        val best = nearest(p, along - SEARCH_BACK_M, min(end, along + SEARCH_AHEAD_M))?.takeIf { it.off <= OFF_COURSE_M }
-            ?: nearest(p, along - SEARCH_BACK_M, min(end, (floor(along / totalM) + 2) * totalM))
+        val lapStart = min(floor(along / totalM).toInt(), (laps ?: Int.MAX_VALUE) - 1) * totalM
+        val back = max(0.0, along - SEARCH_BACK_M)
+        fun onCourse(hit: Hit?) = hit?.takeIf { it.off <= OFF_COURSE_M }
+        // Nearby first; then on through this lap; then back along it, to where a detour rejoined, so the same
+        // place on the next lap doesn't skip one; and only then into the next lap, kept even off course.
+        val best = onCourse(nearest(p, back, min(end, along + SEARCH_AHEAD_M)))
+            ?: onCourse(nearest(p, back, min(end, lapStart + totalM)))
+            ?: onCourse(nearest(p, lapStart, along, preferLatest = true))
+            ?: nearest(p, back, min(end, lapStart + 2 * totalM))
         val offCourse = best == null || best.off > OFF_COURSE_M
         if (!offCourse) along = best.along
         val lap = min(floor(along / totalM).toInt() + 1, laps ?: Int.MAX_VALUE)

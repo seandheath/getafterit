@@ -9,16 +9,18 @@ interface Peripheral {
     @Composable fun view(settings: Settings): PeripheralView
     /** The settings were saved, from the app or a restore. */
     fun settingsSaved(s: Settings)
-    /** A run was started from the app. */
+    /** A run was set up or started from the app: the peripheral opens to show it. */
     fun started()
 }
 
 class PeripheralView(
+    /** What Settings calls it. */
+    val name: String,
     /** Its line on the Start screen, or null for none. */
     val status: PeripheralStatus?,
     /** Why it can't take these settings, or null when it can. */
     val problem: (Settings) -> String?,
-    /** Its group in Settings, which changes the settings being edited through onEdit. */
+    /** Its page in Settings, which changes the settings being edited through onEdit. */
     val settingsGroup: @Composable (s: Settings, onEdit: (Settings) -> Unit) -> Unit,
 )
 

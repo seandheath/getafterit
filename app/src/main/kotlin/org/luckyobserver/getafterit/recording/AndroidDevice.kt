@@ -24,10 +24,10 @@ import org.luckyobserver.getafterit.course.LatLon
 import org.luckyobserver.getafterit.hr.HeartRateStrap
 import org.luckyobserver.getafterit.hr.StrapStore
 
-/** The [Device] the [Tracker] records on: this phone's GPS, barometer, paired strap and map tiles. */
-@SuppressLint("MissingPermission")  // the Tracker checks canLocate, canRecord and canUseBluetooth first
 private const val BUZZ_MS = 400L
 
+/** The [Device] the [Tracker] records on: this phone's GPS, barometer, paired strap and map tiles. */
+@SuppressLint("MissingPermission")  // the Tracker checks canLocate, canRecord and canUseBluetooth first
 class AndroidDevice(private val context: Context) : Device {
 
     override fun elapsedMs() = SystemClock.elapsedRealtime()
@@ -44,6 +44,7 @@ class AndroidDevice(private val context: Context) : Device {
     private var gpsListener: LocationListener? = null
 
     override fun startGps(onFix: (GpsFix) -> Unit) {
+        stopGps()
         val listener = LocationListener { loc ->
             onFix(GpsFix(
                 loc.time, loc.elapsedRealtimeNanos / 1_000_000, LatLon(loc.latitude, loc.longitude),
@@ -81,6 +82,8 @@ class AndroidDevice(private val context: Context) : Device {
     override val hasBarometer = barometer != null
 
     override fun startBarometer(onAltitudeM: (Double) -> Unit) {
+        val sensor = barometer ?: return
+        stopBarometer()
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
                 onAltitudeM(SensorManager.getAltitude(SensorManager.PRESSURE_STANDARD_ATMOSPHERE, event.values[0]).toDouble())
@@ -88,7 +91,7 @@ class AndroidDevice(private val context: Context) : Device {
             override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) {}
         }
         baroListener = listener
-        sensors.registerListener(listener, barometer, SensorManager.SENSOR_DELAY_NORMAL)
+        sensors.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_NORMAL)
     }
 
     override fun stopBarometer() {
@@ -111,7 +114,7 @@ class AndroidDevice(private val context: Context) : Device {
     }
 
     override fun buzz() {
-        context.getSystemService(Vibrator::class.java).vibrate(VibrationEffect.createOneShot(BUZZ_MS, VibrationEffect.DEFAULT_AMPLITUDE))
+        context.getSystemService(Vibrator::class.java)?.vibrate(VibrationEffect.createOneShot(BUZZ_MS, VibrationEffect.DEFAULT_AMPLITUDE))
     }
 
     override fun stopForeground() {

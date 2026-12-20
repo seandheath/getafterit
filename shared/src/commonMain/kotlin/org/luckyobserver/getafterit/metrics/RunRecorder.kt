@@ -11,13 +11,13 @@ import org.luckyobserver.getafterit.appendText
 import org.luckyobserver.getafterit.delete
 import org.luckyobserver.getafterit.exists
 import org.luckyobserver.getafterit.readLines
+import kotlin.math.abs
 import org.luckyobserver.getafterit.readText
 import org.luckyobserver.getafterit.synchronized
-import org.luckyobserver.getafterit.writeText
+import org.luckyobserver.getafterit.writeTextAtomically
 import org.luckyobserver.getafterit.course.LatLon
 import org.luckyobserver.getafterit.ui.METERS_PER_MILE
-import kotlin.math.abs
-import kotlin.math.pow
+import org.luckyobserver.getafterit.ui.fixed
 import kotlin.math.roundToLong
 import kotlin.time.Instant
 
@@ -30,6 +30,9 @@ class RunRecorder(dir: Path, private val climbStepM: Double) {
     private val current = Path(dir, CURRENT)
     private val laps = Path(dir, LAPS)
     private val bookmarks = Path(dir, BOOKMARKS)
+    // The times of laps and bookmarks undone, so the watch sending its own again doesn't bring them back.
+    private val undoneLaps = Path(dir, UNDONE_LAPS)
+    private val undoneBookmarks = Path(dir, UNDONE_BOOKMARKS)
     private val unused = Path(dir, UNUSED)
     private lateinit var stats: TrackStats
     private var ski = SkiTracker()
@@ -85,6 +88,8 @@ class RunRecorder(dir: Path, private val climbStepM: Double) {
         current.delete()
         laps.delete()
         bookmarks.delete()
+        undoneLaps.delete()
+        undoneBookmarks.delete()
         unused.delete()
         reset(stoppedMps)
     }
@@ -110,7 +115,14 @@ class RunRecorder(dir: Path, private val climbStepM: Double) {
         lapTimes.forEach { lapStarts += mark(it) }
     }
 
-    private fun lapTimes(): List<Long> = if (laps.exists()) laps.readLines().filter { it.isNotEmpty() }.map(String::toLong) else emptyList()
+    private fun lapTimes(): List<Long> = times(laps)
+
+    private fun times(file: Path): List<Long> = if (file.exists()) file.readLines().filter { it.isNotEmpty() }.map(String::toLong) else emptyList()
+
+    private fun undone(file: Path, timeMs: Long) = times(file).any { abs(it - timeMs) <= HeartRateLog.SAME_MS }
+
+    private fun bookmarkList(): List<Bookmark> = if (!bookmarks.exists()) emptyList() else bookmarks.readLines().filter { it.isNotEmpty() }
+        .map { Bookmark(it.substringBefore(' ').toLong(), it.substringAfter(' ')) }.sortedBy { it.timeMs }
 
     private fun mark(timeMs: Long) = Mark(timeMs, stats.distM, stats.movingMs)
 
@@ -164,14 +176,17 @@ class RunRecorder(dir: Path, private val climbStepM: Double) {
         raw: RawFix? = null,
     ): Double? = synchronized(this) {
         val ele = if (baroAltM == null) gpsAltM else {
-            var offset = baroOffset ?: ((lastEle ?: gpsAltM ?: baroAltM) - baroAltM)
-            val since = blendedAtMs
-            if (gpsAltM != null && gpsVerticalAccuracyM != null && gpsVerticalAccuracyM <= MAX_VERTICAL_ACCURACY_M && since != null) {
-                val trust = (TRUSTED_VERTICAL_ACCURACY_M / maxOf(gpsVerticalAccuracyM, TRUSTED_VERTICAL_ACCURACY_M)).let { it * it }
-                offset += minOf(1.0, (timeMs - since).toDouble() / BLEND_MS * trust) * (gpsAltM - baroAltM - offset)
+            val usableGps = gpsAltM.takeIf { gpsVerticalAccuracyM == null || gpsVerticalAccuracyM <= MAX_VERTICAL_ACCURACY_M }
+            var offset = baroOffset ?: ((lastEle ?: usableGps ?: baroAltM) - baroAltM)
+            if (gpsAltM != null && gpsVerticalAccuracyM != null && gpsVerticalAccuracyM <= MAX_VERTICAL_ACCURACY_M) {
+                val since = blendedAtMs
+                if (since != null && timeMs > since) {
+                    val trust = (TRUSTED_VERTICAL_ACCURACY_M / maxOf(gpsVerticalAccuracyM, TRUSTED_VERTICAL_ACCURACY_M)).let { it * it }
+                    offset += minOf(1.0, (timeMs - since).toDouble() / BLEND_MS * trust) * (gpsAltM - baroAltM - offset)
+                }
+                blendedAtMs = timeMs
             }
             baroOffset = offset
-            blendedAtMs = timeMs
             baroAltM + offset
         }
         val p = TrackPoint(timeMs, at?.lat, at?.lon, speedMps, ele, hr, raw)
@@ -182,14 +197,20 @@ class RunRecorder(dir: Path, private val climbStepM: Double) {
         ele
     }
 
-    /** Reconciles the run so far with the heart rate the watch kept of it (see [HeartRateLog.fillGaps]). */
+    /** Reconciles the run so far with what the watch kept of it: heart rate (see [HeartRateLog.fillGaps]), laps and bookmarks. */
     fun fillGaps(watch: HeartRateLog, stopped: Boolean) = synchronized(this) {
         val text = if (current.exists()) current.readText() else ""
         val phone = text.split("\n\n").map { seg -> seg.lines().filter { it.isNotEmpty() }.map(::parse) }.filter { it.isNotEmpty() }
         val filled = watch.fillGaps(phone, stopped)
         // A pause in progress stays one, so the next point starts a new segment.
         val pausing = if (text.endsWith("\n\n")) "\n" else ""
-        current.writeText(filled.joinToString("\n") { seg -> seg.joinToString("") { format(it) + "\n" } } + pausing)
+        current.writeTextAtomically(filled.joinToString("\n") { seg -> seg.joinToString("") { format(it) + "\n" } } + pausing)
+        val phoneLaps = lapTimes()
+        val mergedLaps = watch.mergeLaps(phoneLaps).filter { it in phoneLaps || !undone(undoneLaps, it) }
+        laps.writeTextAtomically(mergedLaps.joinToString("") { "$it\n" })
+        val marks = bookmarkList()
+        val mergedMarks = watch.mergeBookmarks(marks).filter { it in marks || !undone(undoneBookmarks, it.timeMs) }
+        bookmarks.writeTextAtomically(mergedMarks.joinToString("") { "${it.timeMs} ${it.note}\n" })
         resume(stats.stoppedMps)
     }
 
@@ -199,11 +220,26 @@ class RunRecorder(dir: Path, private val climbStepM: Double) {
         lapStarts += mark(timeMs)
     }
 
+    /** Replaces the laps with ones starting at [times]. */
+    fun setLaps(times: List<Long>) = synchronized(this) {
+        laps.writeTextAtomically(times.sorted().joinToString("") { "$it\n" })
+        resume(stats.stoppedMps)
+    }
+
     /** Undoes the last lap, so the one before runs on; nothing without laps. */
     fun deleteLastLap() = synchronized(this) {
         if (lapStarts.isEmpty()) return@synchronized
-        lapStarts.removeLast()
-        laps.writeText(lapStarts.joinToString("") { "${it.timeMs}\n" })
+        undoneLaps.appendText("${lapStarts.removeLast().timeMs}\n")
+        laps.writeTextAtomically(lapStarts.joinToString("") { "${it.timeMs}\n" })
+    }
+
+    /** Undoes the last bookmark; false, doing nothing, without bookmarks. */
+    fun deleteLastBookmark(): Boolean = synchronized(this) {
+        val marks = bookmarkList()
+        if (marks.isEmpty()) return@synchronized false
+        undoneBookmarks.appendText("${marks.last().timeMs}\n")
+        bookmarks.writeTextAtomically(marks.dropLast(1).joinToString("") { "${it.timeMs} ${it.note}\n" })
+        true
     }
 
     /** Marks [timeMs] with [note], which may be empty. */
@@ -224,20 +260,23 @@ class RunRecorder(dir: Path, private val climbStepM: Double) {
             .map { seg -> seg.lines().filter { it.isNotEmpty() }.map(::parse) }
             .filter { it.isNotEmpty() }
         val lapTimes = lapTimes()
-        val marks = if (!bookmarks.exists()) emptyList() else bookmarks.readLines().filter { it.isNotEmpty() }
-            .map { Bookmark(it.substringBefore(' ').toLong(), it.substringAfter(' ')) }.sortedBy { it.timeMs }
+        val marks = bookmarkList()
         val unusedReadings = if (!unused.exists()) emptyList() else unused.readLines().filter { it.isNotEmpty() }
             .map { UnusedReading(parse(it.substringAfter(',')), it.substringBefore(',')) }
+        val file = if (segments.isEmpty()) null else {
+            val name = fileName(segments.first().first().timeMs)
+            SystemFileSystem.createDirectories(dir)
+            // A second run started in the same minute gets "-1", then "-2", rather than replacing the first.
+            generateSequence(0) { it + 1 }.map { Path(dir, if (it == 0) "$name.gpx" else "$name-$it.gpx") }.first { !it.exists() }
+                .apply { writeTextAtomically(toGpx(Track(name, activity, segments, lapTimes, marks, timer = timer, unused = unusedReadings))) }
+        }
         current.delete()
         laps.delete()
         bookmarks.delete()
+        undoneLaps.delete()
+        undoneBookmarks.delete()
         unused.delete()
-        if (segments.isEmpty()) return@synchronized null
-        val name = fileName(segments.first().first().timeMs)
-        SystemFileSystem.createDirectories(dir)
-        // A second run started in the same minute gets "-1", then "-2", rather than replacing the first.
-        val file = generateSequence(0) { it + 1 }.map { Path(dir, if (it == 0) "$name.gpx" else "$name-$it.gpx") }.first { !it.exists() }
-        file.apply { writeText(toGpx(Track(name, activity, segments, lapTimes, marks, timer = timer, unused = unusedReadings))) }
+        file
     }
 
     private fun countHr(hr: Int?) {
@@ -248,7 +287,7 @@ class RunRecorder(dir: Path, private val climbStepM: Double) {
 
     private fun reset(stoppedMps: Double) {
         stats = TrackStats(climbStepM, stoppedMps)
-        ski = SkiTracker()
+        ski = SkiTracker(stoppedMps)
         lastEle = null
         lastPos = null
         baroOffset = null
@@ -266,6 +305,8 @@ class RunRecorder(dir: Path, private val climbStepM: Double) {
         private const val CURRENT = "run.csv"
         private const val LAPS = "run-laps.txt"
         private const val BOOKMARKS = "run-bookmarks.txt"
+        private const val UNDONE_LAPS = "run-undone-laps.txt"
+        private const val UNDONE_BOOKMARKS = "run-undone-bookmarks.txt"
         private const val UNUSED = "run-unused.csv"
         /** What each field holds, as an XML comment at the top of every GPX written, for anyone reading the file. */
         private val FIELD_NOTES = """
@@ -361,8 +402,8 @@ class RunRecorder(dir: Path, private val climbStepM: Double) {
                 raw?.bearingDeg?.let { append("<gpxtpx:course>$it</gpxtpx:course>") }
                 append("</gpxtpx:TrackPointExtension>")
                 if (derived) {
-                    p.eleM?.let { append("<gai:ele>${fixed(it, 1)}</gai:ele>") }
-                    append("<gai:speed>${fixed(p.speedMps?.coerceAtLeast(0.01) ?: 0.0, 2)}</gai:speed>")
+                    p.eleM?.let { append("<gai:ele>${it.fixed(1)}</gai:ele>") }
+                    append("<gai:speed>${(p.speedMps?.coerceAtLeast(0.01) ?: 0.0).fixed(2)}</gai:speed>")
                 }
                 raw?.accuracyM?.let { append("<gai:accuracy>$it</gai:accuracy>") }
                 raw?.verticalAccuracyM?.let { append("<gai:vaccuracy>$it</gai:vaccuracy>") }
@@ -399,8 +440,3 @@ class RunRecorder(dir: Path, private val climbStepM: Double) {
     }
 }
 
-/** [x] to [decimals] places, halves away from zero, as Java's `%.Nf` writes it in the root locale. */
-internal fun fixed(x: Double, decimals: Int): String {
-    val digits = (abs(x) * 10.0.pow(decimals)).roundToLong().toString().padStart(decimals + 1, '0')
-    return (if (x < 0) "-" else "") + digits.dropLast(decimals) + "." + digits.takeLast(decimals)
-}

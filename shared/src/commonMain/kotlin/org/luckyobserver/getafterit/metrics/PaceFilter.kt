@@ -35,7 +35,7 @@ class PaceFilter(
      * below [stoppedMps] counts as stopped, so 0 never stops.
      */
     fun onFix(timeMs: Long, speedMps: Float?, accuracyM: Float, stoppedMps: Double = STOPPED_MPS, maxMps: Float = MAX_SPEED_MPS): Double? {
-        if (speedMps == null || accuracyM > MAX_ACCURACY_M || speedMps > maxMps || timeMs <= lastMs) {
+        if (speedMps == null || !speedMps.isFinite() || speedMps < 0f || !accuracyM.isFinite() || accuracyM > MAX_ACCURACY_M || speedMps > maxMps || timeMs <= lastMs) {
             return speed
         }
         recent.addLast(speedMps.toDouble())
@@ -43,6 +43,7 @@ class PaceFilter(
         val x = recent.sorted()[recent.size / 2]
         if (x < stoppedMps) {
             // Stopped: forget the history so the first fix after resuming shows straight away.
+            recent.clear()
             speed = null
             dSpeed = 0.0
             lastMs = timeMs
@@ -59,6 +60,13 @@ class PaceFilter(
         var cutoff = fcMin + beta * abs(dSpeed)
         if (accuracyM > TRUST_LESS_ACCURACY_M) cutoff /= 2
         return (prev + alpha(dt, cutoff) * (x - prev)).also { speed = it }
+    }
+
+    fun reset() {
+        recent.clear()
+        speed = null
+        dSpeed = 0.0
+        lastMs = 0L
     }
 
     private fun alpha(dt: Double, cutoffHz: Double) = 1 - exp(-2 * PI * cutoffHz * dt)

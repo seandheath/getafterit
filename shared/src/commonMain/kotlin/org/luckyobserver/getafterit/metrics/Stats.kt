@@ -18,11 +18,11 @@ data class Scope(val kind: Kind? = null, val types: Set<String>? = null) {
 enum class Metric {
     COUNT, TIME, DISTANCE, CLIMB, RUNS, VERTICAL, DOWNHILL;
 
-    /** Over [runs]: seconds for [TIME], metres for lengths. Workouts' time is their elapsed time. */
+    /** Over [runs]: seconds for [TIME], metres for lengths. Workouts' time is their time less pauses. */
     fun sum(runs: List<RunSummary>, kindOf: (String) -> Kind): Double = runs.sumOf {
         when (this) {
             COUNT -> 1.0
-            TIME -> (if (kindOf(it.activity) == Kind.WORKOUT) it.elapsedMs else it.movingMs) / 1000.0
+            TIME -> (if (kindOf(it.activity) == Kind.WORKOUT) it.timeMs else it.movingMs) / 1000.0
             DISTANCE -> it.distM
             CLIMB -> it.gainM
             RUNS -> it.skiRuns.toDouble()

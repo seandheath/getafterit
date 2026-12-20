@@ -1,6 +1,7 @@
 package org.luckyobserver.getafterit.recording
 
 import kotlinx.serialization.Serializable
+import org.luckyobserver.getafterit.peripheral.TimerStats
 import org.luckyobserver.getafterit.settings.TimerMode
 import org.luckyobserver.getafterit.settings.WorkoutTimer
 
@@ -14,16 +15,26 @@ data class TimerState(val round: Int, val phase: Phase, val leftMs: Long?, val r
 
 /**
  * What a timer has kept, in active ms (pauses left out): each finished round's work, when the round under way
- * started, and when Lap marked its work done in a round window.
+ * started, and when Lap marked its work done in a round window; and when (wall clock ms) each Lap that meant
+ * something was pressed, so the timer can be worked out again when a press or pause arrives late.
  */
 @Serializable
-data class TimerProgress(val roundWorkMs: List<Long> = emptyList(), val roundStartMs: Long = 0, val workDoneMs: Long? = null)
+data class TimerProgress(
+    val roundWorkMs: List<Long> = emptyList(), val roundStartMs: Long = 0, val workDoneMs: Long? = null,
+    val pressedAt: List<Long> = emptyList(),
+)
 
 /** How long round [index] (from 0) of fixed intervals or a round window lasts; the last interval ends with its work. */
 internal fun WorkoutTimer.roundMs(index: Int): Long = when (mode) {
     TimerMode.INTERVALS -> (workS + if (index == rounds - 1) 0 else restS) * 1000L
     TimerMode.WINDOW -> workS * 1000L
     TimerMode.COUNTER, TimerMode.COUNTDOWN -> error("a round counter's rounds end on Lap")
+}
+
+/** Where the timer stands at [activeMs] from [progress], as the recording screen and a peripheral show it. */
+fun WorkoutTimer.stats(progress: TimerProgress, activeMs: Long): TimerStats {
+    val (moved, state) = advance(progress, activeMs)
+    return TimerStats(state.round, rounds, state.phase, state.leftMs, state.roundMs, state.workMs, this, moved.roundWorkMs.sum())
 }
 
 /** Moves [progress] on to [activeMs], finishing the rounds that ran out, and says where the timer then stands. */
@@ -38,7 +49,7 @@ fun WorkoutTimer.advance(progress: TimerProgress, activeMs: Long): Pair<TimerPro
     while (p.roundWorkMs.size < rounds && activeMs >= p.roundStartMs + roundMs(p.roundWorkMs.size)) {
         val end = p.roundStartMs + roundMs(p.roundWorkMs.size)
         val work = if (mode == TimerMode.WINDOW) (p.workDoneMs ?: end) - p.roundStartMs else workS * 1000L
-        p = TimerProgress(p.roundWorkMs + work, end)
+        p = p.copy(roundWorkMs = p.roundWorkMs + work, roundStartMs = end, workDoneMs = null)
     }
     val done = p.roundWorkMs.sum()
     if (p.roundWorkMs.size == rounds) return p to TimerState(rounds, Phase.DONE, null, 0, done)
@@ -61,10 +72,24 @@ fun WorkoutTimer.press(progress: TimerProgress, activeMs: Long): TimerProgress? 
     val (p, state) = advance(progress, activeMs)
     if (state.phase != Phase.WORK) return null
     return when (mode) {
-        TimerMode.COUNTER, TimerMode.COUNTDOWN -> TimerProgress(p.roundWorkMs + (activeMs - p.roundStartMs), activeMs)
+        TimerMode.COUNTER, TimerMode.COUNTDOWN -> p.copy(roundWorkMs = p.roundWorkMs + (activeMs - p.roundStartMs), roundStartMs = activeMs)
         TimerMode.WINDOW -> p.copy(workDoneMs = activeMs)
         TimerMode.INTERVALS -> null
     }
+}
+
+/**
+ * The timer as if Lap had been pressed at each of [pressedAt] (wall clock ms, in any order), [activeAt] giving
+ * how long the run had gone at each; the presses that meant nothing are left out of its [TimerProgress.pressedAt].
+ */
+fun WorkoutTimer.replay(pressedAt: List<Long>, activeAt: (Long) -> Long): TimerProgress =
+    pressedAt.sorted().fold(TimerProgress()) { p, at -> press(p, activeAt(at))?.let { it.copy(pressedAt = it.pressedAt + at) } ?: p }
+
+/** When each round after the first started (wall clock ms, by [wallAt] of the active ms), for those [progress] has begun. */
+fun WorkoutTimer.roundStarts(progress: TimerProgress, wallAt: (Long) -> Long): List<Long> = when {
+    // A round counter's rounds start at the presses that ended the one before; a countdown's last ends it.
+    mode.lapEndsRound -> progress.pressedAt.take(if (mode == TimerMode.COUNTDOWN) rounds - 1 else progress.pressedAt.size)
+    else -> progress.roundWorkMs.indices.filter { it + 1 < rounds }.map { j -> wallAt((0..j).sumOf { roundMs(it) }) }
 }
 
 /** The work of each round for the saved activity: the finished rounds', and the one under way's unless a counter's. */

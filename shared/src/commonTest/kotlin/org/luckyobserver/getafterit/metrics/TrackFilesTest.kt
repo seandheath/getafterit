@@ -5,6 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class TrackFilesTest {
 
@@ -68,8 +69,8 @@ class TrackFilesTest {
         val track = Track("Lunch & hills", "running", segments)
         val back = read("run.gpx", RunRecorder.toGpx(track)).single()
         assertEquals("Lunch & hills", back.name)
-        val before = summarize("a.gpx", track, listOf(100, 120, 140, 160, 180), PaceFilter.STOPPED_MPS)
-        val after = summarize("a.gpx", back, listOf(100, 120, 140, 160, 180), PaceFilter.STOPPED_MPS)
+        val before = summarize("a.gpx", track, listOf(100, 120, 140, 160, 180), PaceFilter.STOPPED_MPS, STANDARD_EFFORTS)
+        val after = summarize("a.gpx", back, listOf(100, 120, 140, 160, 180), PaceFilter.STOPPED_MPS, STANDARD_EFFORTS)
         assertEquals(before.distM, after.distM, 0.5)
         assertEquals(before.movingMs, after.movingMs)
         assertEquals(before.gainM, after.gainM, 0.2)
@@ -121,7 +122,7 @@ class TrackFilesTest {
     }
 
     @Test fun summaryWorksClimbOutFromElevationsNotTheFilesGainArrays() {
-        val s = summarize("a.gpx", read("backup.kml", kml).single(), listOf(100, 120, 140, 160, 180), PaceFilter.STOPPED_MPS)
+        val s = summarize("a.gpx", read("backup.kml", kml).single(), listOf(100, 120, 140, 160, 180), PaceFilter.STOPPED_MPS, STANDARD_EFFORTS)
         // Elevations 100.5, 102, 103 stay inside the 3 m dead band; the file's own arrays claim 2 m.
         assertEquals(0.0, s.gainM, 0.0)
         assertEquals(130, s.avgHr, "the 120 reading had no position")
@@ -131,5 +132,57 @@ class TrackFilesTest {
 
     @Test fun aFileThatIsNotXmlFailsAsAnXmlError() {
         assertFailsWith<XmlException> { read("x.gpx", "<gpx><trk><name>x</trk></gpx>") }
+    }
+
+    @Test fun thirdPartyExtensionTagsDoNotConflictWithGaiExtensions() {
+        val gpx = """
+            <gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1" xmlns:gpxdata="http://www.cluetrust.com/XML/GPXDATA/1/0">
+              <trk><name>Third party</name>
+                <extensions><gpxdata:distance>0</gpxdata:distance><gpxdata:rpe>99</gpxdata:rpe></extensions>
+                <trkseg>
+                  <trkpt lat="44.0" lon="-70.0"><time>2024-05-01T11:00:00Z</time>
+                    <extensions><gpxdata:hr>0</gpxdata:hr><gpxdata:accuracy>bad</gpxdata:accuracy></extensions>
+                  </trkpt>
+                </trkseg>
+              </trk>
+            </gpx>
+        """.trimIndent()
+        val track = read("third.gpx", gpx).single()
+        assertNull(track.distanceM)
+        assertNull(track.rpe)
+        assertNull(track.segments.single().single().hr)
+    }
+
+    @Test fun multiTrackGpxScopesWaypointsPerTrackAndRejectsNonFiniteLat() {
+        val gpx = """
+            <gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1">
+              <wpt lat="44.0" lon="-70.0"><time>2024-05-01T07:01:00Z</time><name>Lap 2</name></wpt>
+              <wpt lat="44.0" lon="-70.0"><time>2024-05-01T09:01:00Z</time><name>Bookmark</name><desc>second</desc></wpt>
+              <trk><name>First</name><trkseg>
+                <trkpt lat="44.0" lon="-70.0"><time>2024-05-01T07:00:00Z</time></trkpt>
+                <trkpt lat="44.001" lon="-70.0"><time>2024-05-01T07:05:00Z</time></trkpt>
+              </trkseg></trk>
+              <trk><name>Second</name><trkseg>
+                <trkpt lat="44.0" lon="-70.0"><time>2024-05-01T09:00:00Z</time></trkpt>
+                <trkpt lat="44.001" lon="-70.0"><time>2024-05-01T09:05:00Z</time></trkpt>
+              </trkseg></trk>
+            </gpx>
+        """.trimIndent()
+        val tracks = read("multi.gpx", gpx)
+        assertEquals(2, tracks.size)
+        assertEquals(1, tracks[0].laps.size)
+        assertEquals(0, tracks[0].bookmarks.size)
+        assertEquals(0, tracks[1].laps.size)
+        assertEquals(listOf("second"), tracks[1].bookmarks.map { it.note })
+
+        val bad = """<gpx><trk><trkseg><trkpt lat="NaN" lon="-70.0"><time>2024-05-01T07:00:00Z</time></trkpt></trkseg></trk></gpx>"""
+        assertFailsWith<IllegalArgumentException> { read("bad.gpx", bad) }
+    }
+
+    @Test fun kmlExportToGpxPreservesStandardElevationAndSpeed() {
+        val track = read("backup.kml", kml).single()
+        val exported = RunRecorder.toGpx(track)
+        assertTrue("<ele>100.5</ele>" in exported, exported)
+        assertTrue("<gpxtpx:speed>3.1</gpxtpx:speed>" in exported, exported)
     }
 }

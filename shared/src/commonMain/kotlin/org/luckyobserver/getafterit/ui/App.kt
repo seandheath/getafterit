@@ -1,6 +1,9 @@
 package org.luckyobserver.getafterit.ui
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -8,6 +11,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -15,20 +19,20 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import org.luckyobserver.getafterit.Alerts
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
 import kotlinx.datetime.TimeZone
 import org.jetbrains.compose.resources.painterResource
 import org.luckyobserver.getafterit.metrics.skiDays
@@ -59,6 +63,8 @@ private fun AppContent(state: AppState) {
     val platform = state.platform
     val tracker = state.tracker
     val recording by tracker.recording.collectAsState()
+    val ready by tracker.ready.collectAsState()
+    val saved by tracker.saved.collectAsState()
     val stats by tracker.stats.collectAsState()
     val fix by tracker.fix.collectAsState()
     val gps by tracker.gps.collectAsState()
@@ -66,24 +72,22 @@ private fun AppContent(state: AppState) {
     // The watch can pick the activity too, so this follows the store rather than the app's own saves.
     val settings by state.store.flow.collectAsState()
     val peripherals = state.peripherals.map { it.view(settings) }
-    var nowMs by remember { mutableStateOf(Clock.System.now().toEpochMilliseconds()) }
     // Each tab's saved state (History's period, filter and scroll) outlives a visit to an activity or another tab.
     val tabStates = rememberSaveableStateHolder()
 
-    // Ticks on each whole second, and is that second exactly however late the tick runs, so the recording screen's
-    // timers, worked out from it, go up by exactly one second each tick.
-    LaunchedEffect(Unit) {
-        while (true) {
-            val next = (Clock.System.now().toEpochMilliseconds() / 1000 + 1) * 1000
-            delay(next - Clock.System.now().toEpochMilliseconds())
-            nowMs = next
-        }
+    Alerts.message.collectAsState().value?.let { message ->
+        AlertDialog(
+            onDismissRequest = Alerts::dismiss,
+            title = { Text("Something went wrong") },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = Alerts::dismiss) { Text("OK") } },
+        )
     }
 
     state.permissionCheck  // read so the setup list recomputes when it changes
     val missing = platform.missingSetup()
-    // The GPS warms up while Start is in front, so an activity starts with a fix.
-    val onStart = recording == null && missing.isEmpty() && !state.showSettings && state.openRun == null && state.tab == Tab.START
+    // The GPS warms up while Start or Ready is in front, so an activity starts with a fix.
+    val onStart = recording == null && missing.isEmpty() && !state.showSettings && state.openRun == null && (ready || state.tab == Tab.START)
     LifecycleStartEffect(onStart) {
         tracker.setWarm(onStart)
         onStopOrDispose { tracker.setWarm(false) }
@@ -105,7 +109,7 @@ private fun AppContent(state: AppState) {
                     state.refreshOffline()
                 },
                 onOpenPage = { uris.openUri(it) },
-                pistes = state.trailMaps,
+                pistes = state.trailMaps.filter { it.name !in state.hiddenPistes },
                 onPickPistes = { platform.pick(Pick.TRAIL_MAP) },
                 pistesDownloading = state.jobs.downloadingTrails,
                 pistesDoneMb = state.jobs.trailDoneMb,
@@ -119,10 +123,7 @@ private fun AppContent(state: AppState) {
                     state.pistes.rename(from, to)
                     state.refreshOffline()
                 },
-                onDeletePistes = { name ->
-                    state.pistes.delete(name)
-                    state.refreshOffline()
-                },
+                onDeletePistes = state::deletePistes,
             ),
             backup = BackupState(
                 folder = state.backupFolder,
@@ -137,9 +138,11 @@ private fun AppContent(state: AppState) {
                 onRestore = { platform.pick(Pick.RESTORE_FOLDER) },
                 onStop = state::stopBackup,
                 onAnswer = state::answerBackup,
+                onDismissError = if (state.backup.state.collectAsState().value.leftOut) state.backup::dismissLeftOut else null,
             ),
             peripherals = peripherals,
             updateStatus = state.updateStatus,
+            snackbar = state.snackbar,
             strap = StrapState(
                 name = state.strapName,
                 onPair = platform::pairStrap,
@@ -154,27 +157,34 @@ private fun AppContent(state: AppState) {
         return
     }
     state.openRun?.let { run ->
-        val days = skiDays(state.history, settings::isSki, TimeZone.currentSystemDefault())
-        val earlier = days.filter { it.activity == run.activity && it.startMs < run.startMs }
-        ActivityScreen(
-            run = run,
-            area = if (settings.isSki(run.activity)) {
+        val days = remember(state.history, settings) { skiDays(state.history, settings::isSki, TimeZone.currentSystemDefault()) }
+        val area = remember(run, days, state.skiAreas, settings) {
+            if (settings.isSki(run.activity)) {
                 skiAreaDays(days.filter { settings.isSki(it.activity) }, state.skiAreas, settings.areaNames)
                     .firstOrNull { a -> a.days.any { it.file == run.file } }?.name
-            } else null,
-            records = recordsSet(run, earlier, settings.kindOf(run.activity), settings.effortsOf(run.activity)),
+            } else null
+        }
+        val records = remember(run, days, settings) {
+            val earlier = days.filter { it.activity == run.activity && it.startMs < run.startMs }
+            recordsSet(run, earlier, settings.kindOf(run.activity), settings.effortsOf(run.activity))
+        }
+        ActivityScreen(
+            run = run,
+            area = area,
+            records = records,
             miles = miles,
             settings = settings,
             tiles = state.tiles,
             pistes = state.pistes,
             load = { state.loadDetail(run) },
+            mapPicture = { state.mapPicture(run, COVER_PX) },
             onBack = { state.openRun = null },
             onShare = { state.shareRun(run) },
-            onShareImage = { platform.shareImage(run.title, it) },
+            onShareImages = { platform.shareImages(run.title, it) },
             onSaveAsRoute = { state.saveAsRoute(run) },
             onRename = { state.renameRun(run, it) },
             onChangeActivity = { state.changeActivity(run, it) },
-            onBookmarkNote = { timeMs, note -> state.setBookmarkNote(run, timeMs, note) },
+            onBookmarks = { state.setBookmarks(run, it) },
             onNotes = { state.setNotes(run, it) },
             onLaps = { state.setLaps(run, it) },
             onRpe = { state.setRpe(run, it) },
@@ -196,28 +206,43 @@ private fun AppContent(state: AppState) {
         )
         return
     }
+    if (saved != null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                CircularProgressIndicator()
+                Text("Saving…", style = MaterialTheme.typography.titleMedium)
+            }
+        }
+        return
+    }
     val map: MapSlot = { c, t, m -> PhoneMap(c, t, gps?.at, settings, state.tiles, state.pistes, m) }
-    recording?.let { run ->
+    if (recording != null || ready) {
+        // Back from Ready goes back to setting up.
+        BackHandler(enabled = recording == null) { tracker.setReady(false) }
         RecordingScreen(
+            ready = recording == null,
+            onStart = state::start,
+            onCancel = { tracker.setReady(false) },
             stats = stats,
             gps = gps,
             route = fix?.route,
             routeLaps = settings.routeLaps,
             course = state.course?.takeIf { settings.routeFollowed },
             trail = trail,
-            nowMs = nowMs,
             miles = miles,
             clock24h = settings.clock24h,
-            paused = run.paused,
+            paused = recording?.paused == true,
             activity = settings.current,
             bookmarkNoteS = settings.bookmarkNoteS,
             stopHoldMs = settings.stopHoldMs,
+            undoHoldMs = settings.undoHoldMs,
             onPause = tracker::setPaused,
             onStop = state::stop,
             onBookmark = tracker::bookmark,
             timer = settings.timer,
             onLap = { tracker.lap(Clock.System.now().toEpochMilliseconds()) },
             onDeleteLap = tracker::deleteLastLap,
+            onDeleteBookmark = tracker::deleteLastBookmark,
             onSettings = { state.showSettings = true },
             map = map,
         )
@@ -266,6 +291,13 @@ private fun AppContent(state: AppState) {
             SetupScreen(missing, content)
             return@Scaffold
         }
+        if (tab != Tab.START && !state.historyLoaded) {
+            Box(content.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            return@Scaffold
+        }
+        val visibleDays = remember(state.history, state.hiddenRuns, settings) {
+            skiDays(state.history.filter { it.file !in state.hiddenRuns }, settings::isSki, TimeZone.currentSystemDefault())
+        }
         tabStates.SaveableStateProvider(tab.name) { when (tab) {
             Tab.START -> StartScreen(
                 activities = settings.activities,
@@ -292,16 +324,13 @@ private fun AppContent(state: AppState) {
                 onPickRoute = state::followRoute,
                 onRenameRoute = state::renameRoute,
                 onDeleteRoute = state::deleteRoute,
-                onImportRoute = {
-                    state.saveSettings(settings.copy(followRoute = true))
-                    platform.pick(Pick.ROUTE)
-                },
-                onStart = state::start,
+                onImportRoute = { platform.pick(Pick.ROUTE) },
+                onReady = state::getReady,
                 modifier = content,
                 map = map,
             )
             Tab.HISTORY -> HistoryScreen(
-                runs = skiDays(state.history.filter { it.file !in state.hiddenRuns }, settings::isSki, TimeZone.currentSystemDefault()),
+                runs = visibleDays,
                 miles = miles,
                 settings = settings,
                 importProblems = state.jobs.importProblems,
@@ -311,16 +340,18 @@ private fun AppContent(state: AppState) {
                 onSaveAsRoute = state::saveAsRoute,
                 onDelete = state::deleteRun,
                 onOpen = { state.openRun = it },
+                mapPicture = { state.mapPicture(it, THUMB_PX) },
                 modifier = content,
             )
             Tab.STATS -> StatsScreen(
-                runs = skiDays(state.history.filter { it.file !in state.hiddenRuns }, settings::isSki, TimeZone.currentSystemDefault()),
+                runs = visibleDays,
                 skiAreas = state.skiAreas,
                 miles = miles,
                 settings = settings,
                 onSettings = state::saveSettings,
                 onImportFolder = { platform.pick(Pick.RUN_FOLDER) },
                 onOpen = { state.openRun = it },
+                mapPicture = { state.mapPicture(it, THUMB_PX) },
                 modifier = content,
             )
         } }

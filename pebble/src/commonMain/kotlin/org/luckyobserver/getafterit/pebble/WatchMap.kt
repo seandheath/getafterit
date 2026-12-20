@@ -15,7 +15,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 
 /**
- * The watch's map while the watchapp is open: the [host]'s map, sent as GColor8 images in [CHUNK]-byte pieces.
+ * The watch's map while the watchapp is open: the [host]'s map, sent as 16-colour images in [CHUNK]-byte pieces.
  * Between images only the marker moves. Each of the [host]'s fixes also sends the watch its place on the route.
  */
 class WatchMap(
@@ -41,6 +41,7 @@ class WatchMap(
     private var wantsMap = false
     private var view: View? = null
     private var composing = false
+    private var dirty = false
     private var retryAt: TimeSource.Monotonic.ValueTimeMark? = null  // before which a failed image isn't retried
 
     private val heading get() = host.fix.value?.headingDeg
@@ -51,6 +52,7 @@ class WatchMap(
         scope.launch(serial) {
             view = null
             wantsMap = false
+            dirty = false
         }
     }
 
@@ -68,8 +70,16 @@ class WatchMap(
             zoom = z
             scrollX = x
             scrollY = y
+            if (!wantsMap) {
+                dirty = false
+                return@launch
+            }
+            if (composing) {
+                dirty = true
+                return@launch
+            }
             val at = lastFix ?: host.lastPlace() ?: return@launch
-            if (wantsMap && !composing) compose(at)
+            compose(at)
         }
     }
 
@@ -122,33 +132,40 @@ class WatchMap(
     private suspend fun compose(fix: LatLon) {
         composing = true
         try {
-            val z = zoom
-            val x = scrollX
-            val y = scrollY
-            val map = host.mapView(fix, z, mapHeading(), x, y, W, H)
-            if (map == null) {
-                // Usually no signal; don't hit the network again on every fix.
-                retryAt = TimeSource.Monotonic.markNow() + RETRY_MS.milliseconds
-                send(mapOf(Keys.ERROR to Value.Text("No map tiles (offline?)")))
-                return
-            }
-            val img = toGColor8(map.rgb, W, H)
-            val v = View(map, z, x, y)
-            view = v
-            var off = 0
-            while (off < img.size) {
-                val end = minOf(off + CHUNK, img.size)
-                val msg = mutableMapOf<UInt, Value>(
-                    Keys.IMG_OFFSET to Value.Int32(off),
-                    Keys.IMG_DATA to Value.Bytes(img.copyOfRange(off, end)),
-                )
-                if (end == img.size) msg.putAll(marker(v, lastFix ?: fix))
-                if (!send(msg)) {
-                    // A lost chunk leaves a stale strip; send a fresh image next fix.
-                    view = null
+            var target: LatLon? = fix
+            while (target != null && wantsMap) {
+                dirty = false
+                val z = zoom
+                val x = scrollX
+                val y = scrollY
+                val map = host.mapView(target, z, mapHeading(), x, y, W, H)
+                if (!wantsMap) return
+                if (map == null) {
+                    // Usually no signal; don't hit the network again on every fix.
+                    retryAt = TimeSource.Monotonic.markNow() + RETRY_MS.milliseconds
+                    send(mapOf(Keys.ERROR to Value.Text("No map tiles (offline?)")))
                     return
                 }
-                off = end
+                val (palette, img) = toPalette16(map.rgb, W, H)
+                val v = View(map, z, x, y)
+                var off = 0
+                while (off < img.size) {
+                    val end = minOf(off + CHUNK, img.size)
+                    val msg = mutableMapOf<UInt, Value>(
+                        Keys.IMG_OFFSET to Value.Int32(off),
+                        Keys.IMG_DATA to Value.Bytes(img.copyOfRange(off, end)),
+                    )
+                    if (off == 0) msg[Keys.IMG_PALETTE] = Value.Bytes(palette)
+                    if (end == img.size) msg.putAll(marker(v, lastFix ?: target))
+                    if (!send(msg)) {
+                        // A lost chunk leaves a stale strip; send a fresh image next fix.
+                        view = null
+                        return
+                    }
+                    off = end
+                }
+                view = if (wantsMap) v else null
+                target = if (dirty && wantsMap) lastFix ?: host.lastPlace() ?: target else null
             }
         } finally {
             composing = false
@@ -174,21 +191,36 @@ class WatchMap(
 
 private val BAYER = intArrayOf(0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)
 
-/** 0xRRGGBB → Pebble GColor8 bytes (0b11RRGGBB) with 4x4 ordered dithering. */
-internal fun toGColor8(rgb: IntArray, w: Int, h: Int): ByteArray {
-    val out = ByteArray(w * h)
+/** 0xRRGGBB → the nearest Pebble GColor8 (0b11RRGGBB). */
+private fun gColor8(rgb: Int): Int {
+    var c = 0xC0
+    for (ch in 0 until 3) {
+        val value = (rgb shr (16 - ch * 8)) and 0xFF
+        c = c or ((value / 85.0).roundToInt().coerceIn(0, 3) shl (4 - ch * 2))
+    }
+    return c
+}
+
+/**
+ * 0xRRGGBB → the watch's 16-colour image: a palette of the 16 GColor8 colours most of the image is nearest, and
+ * each pixel's index into it with 4x4 ordered dithering, two pixels a byte, the left one in the high bits.
+ */
+internal fun toPalette16(rgb: IntArray, w: Int, h: Int): Pair<ByteArray, ByteArray> {
+    val counts = IntArray(256)
+    for (c in rgb) counts[gColor8(c)]++
+    val palette = (0 until 256).sortedByDescending { counts[it] }.take(16)
+    val out = ByteArray(w * h / 2)
     for (y in 0 until h) {
         for (x in 0 until w) {
             val offset = (BAYER[(y and 3) * 4 + (x and 3)] / 16.0 - 0.5) * 85
-            val i = y * w + x
-            var c = 0xC0
-            for (ch in 0 until 3) {
-                val value = (rgb[i] shr (16 - ch * 8)) and 0xFF
-                val q = ((value + offset) / 85).roundToInt().coerceIn(0, 3)
-                c = c or (q shl (4 - ch * 2))
+            val c = rgb[y * w + x]
+            val want = IntArray(3) { ((c shr (16 - it * 8)) and 0xFF) + offset.toInt() }
+            val index = palette.indices.minBy { i ->
+                (0 until 3).sumOf { ch -> ((palette[i] shr (4 - ch * 2)) and 3).let { q -> (q * 85 - want[ch]).let { d -> d * d } } }
             }
-            out[i] = c.toByte()
+            val b = (y * w + x) / 2
+            out[b] = (out[b].toInt() or (index shl if (x % 2 == 0) 4 else 0)).toByte()
         }
     }
-    return out
+    return palette.map { it.toByte() }.toByteArray() to out
 }

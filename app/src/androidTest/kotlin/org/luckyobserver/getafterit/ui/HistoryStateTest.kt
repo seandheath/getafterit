@@ -1,5 +1,6 @@
 package org.luckyobserver.getafterit.ui
 
+import org.luckyobserver.getafterit.metrics.STANDARD_EFFORTS
 import org.luckyobserver.getafterit.metrics.PaceFilter
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.ImageBitmap
@@ -53,7 +54,7 @@ class HistoryStateTest {
         override fun share(title: String, files: List<Path>) {}
         override fun openFile(file: Path) {}
         override fun takePhoto(file: Path) {}
-        override fun shareImage(title: String, image: ImageBitmap) {}
+        override fun shareImages(title: String, images: List<Pair<String, ImageBitmap>>) {}
         @Composable override fun KeepScreenOn() {}
         override fun offlineMap(): StoredFile? = null
         override fun offlineTheme(): StoredFile? = null
@@ -83,7 +84,7 @@ class HistoryStateTest {
         val files = Path(dir.path)
         lateinit var backup: Backup
         val settings = SettingsStore(Path(dir.path, "settings.json")) { backup.saveSettings() }
-        val runs = RunLibrary(Path(dir.path, "runs"), { listOf(100, 120, 140, 160, 180) }, { PaceFilter.STOPPED_MPS }, { backup.saveActivity(it) }, { backup.deleteActivity(it) })
+        val runs = RunLibrary(Path(dir.path, "runs"), { listOf(100, 120, 140, 160, 180) }, { PaceFilter.STOPPED_MPS }, { STANDARD_EFFORTS }, { backup.saveActivity(it) }, { backup.deleteActivity(it) })
         val courses = CourseStore(files, { name, points -> backup.saveRoute(name, points) }, { backup.deleteRoute(it) })
         val pistes = PisteMap(Path(dir.path, "pistes"), {}, {})
         backup = Backup(SafBackup(context), Path(dir.path, "backup.json"), files, settings, runs, courses, pistes) {}

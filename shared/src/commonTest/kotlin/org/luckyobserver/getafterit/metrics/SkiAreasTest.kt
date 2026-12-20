@@ -7,7 +7,7 @@ import kotlin.test.assertEquals
 class SkiAreasTest {
     private fun day(file: String, at: LatLon?, startMs: Long = 0) =
         RunSummary(file, file, "Ski", startMs, 0, 0, 0.0, 0.0, 0.0, null, null, null, 0, 0.0, 0.0, 0.0, 0, 0, null, 0.0, null, null, 0, 0.0, 0.0,
-            emptyMap(), emptyMap(), emptyList(), emptyList(), PaceFilter.STOPPED_MPS, null, null, null, emptyMap(), emptyMap(), null, null, "", at)
+            emptyMap(), emptyMap(), emptyList(), emptyList(), PaceFilter.STOPPED_MPS, null, emptyMap(), null, null, "", at, 0, efforts = STANDARD_EFFORTS)
 
     // A-Basin as an outline about 2 km across, and Keystone as a point 9 km off.
     private val basin = SkiArea("1", "Arapahoe Basin", listOf(listOf(LatLon(39.63, -105.89), LatLon(39.63, -105.86), LatLon(39.65, -105.86), LatLon(39.65, -105.89))), LatLon(39.64, -105.87))

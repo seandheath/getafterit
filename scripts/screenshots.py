@@ -314,16 +314,13 @@ def shot(name, crop=None):
     print("wrote", name, flush=True)
 
 
-def section(name, title, until=None):
-    """Shoots Settings' section headed [title], down to the heading [until] or the foot of the screen."""
+def page(name, title):
+    """Shoots the Settings page of the topic [title]."""
     if not wanted(name):
         return
-    scroll_to(title, y=400)  # clear of the top bar
-    top = find(title)[1] - 60
-    bottom = find(until)[1] - 60 if until else None
-    img = Image.open(io.BytesIO(adb("exec-out", "screencap", "-p")))
-    img.crop((0, top, img.width, bottom or img.height - 150)).save(os.path.join(OUT, name))  # above the gesture bar
-    print("wrote", name, flush=True)
+    tap(title)
+    shot(name)
+    back()
 
 
 def back():
@@ -413,33 +410,35 @@ def phone(data, res, streams):
     fix(*res.route[0], ele[res.route[0]], None)
     zone("America/New_York")
 
-    tap("No route")
+    tap("No route · records your trail")
     tap("Central Park Reservoir", wait=5)
-    top = find("Activity")[1] - 50
-    # The Start button, below the top bar's title of the same name; half its height and a margin below it.
-    bottom = max(y for t, x, y in nodes() if t == "Start") + 120
-    shot("phone-start.png", crop=(top, bottom))  # below the "Watch not connected" banner
+    # From the activity card's top, about 40 dp above its Change, to the Get ready button's foot.
+    top = find("Change")[1] - 150
+    bottom = find("Get ready")[1] + 120
+    shot("phone-start.png", crop=(top, bottom))  # below the status pills
     if not wanted(*PHONE[1:]):
         return
 
     tap("Settings")
-    section("phone-settings-general.png", "General", "Heart rate zones")
-    section("phone-settings-zones.png", "Heart rate zones", "Activities")
-    section("phone-settings-strap.png", "Heart rate strap", "Map")
-    section("phone-settings-activities.png", "Activities", "Heart rate strap")
-    section("phone-settings-map.png", "Map", "Backup")
+    page("phone-settings-general.png", "General")
+    page("phone-settings-zones.png", "Heart rate zones")
+    page("phone-settings-strap.png", "Heart rate strap")
+    page("phone-settings-activities.png", "Activities")
+    page("phone-settings-map.png", "Map")
     if wanted("phone-settings-offline"):
-        scroll_to("Map")
+        tap("Map")
         tap(r"OpenStreetMap \(online\)")
         tap("Offline map file")
-        section("phone-settings-offline.png", "Map", "SKI TRAIL MAPS")
+        shot("phone-settings-offline.png")
         tap("Offline map file")
         tap(r"OpenStreetMap \(online\)")
-    section("phone-settings-backup.png", "Backup")
-    scroll_to("Activities")
+        back()
+    page("phone-settings-backup.png", "Backup")
+    tap("Activities")
     tap("Run")
     scroll_to("Phone screens", y=250)
     shot("phone-activity-settings.png")
+    back()
     back()
     back()
 

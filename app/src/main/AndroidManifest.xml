@@ -19,6 +19,8 @@
 
     <!-- A workout timer buzzes as it moves to a new round or phase. -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Keeps the CPU awake while recording, for a workout with the GPS off. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- Map tiles are downloaded (and cached) by MapSession / TileStore. -->
     <uses-permission android:name="android.permission.INTERNET" />

@@ -49,4 +49,16 @@ class CourseStoreTest {
         assertNull(store().get())
         assertEquals(listOf("Other"), s.library().map { it.name })
     }
+
+    @Test fun newlinesInRouteNamesAreSanitizedAndRestoreDoesNotTriggerBackup() {
+        val s = store()
+        s.load("Hill\nloop", gpx)
+        assertEquals("Hill loop", store().get()!!.name)
+        events.clear()
+        s.rename("Hill loop", "Hill loop")
+        assertEquals(emptyList(), events)
+        s.restore("Backed up", Course(listOf(LatLon(1.0, 1.0), LatLon(2.0, 2.0))))
+        assertEquals(emptyList(), events)
+        assertEquals(setOf("Hill loop", "Backed up"), store().library().map { it.name }.toSet())
+    }
 }

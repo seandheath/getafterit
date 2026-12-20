@@ -39,6 +39,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -50,13 +54,31 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import org.luckyobserver.getafterit.course.LatLon
+import kotlin.math.PI
+import kotlin.math.cos
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.Stroke
+import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 import org.luckyobserver.getafterit.resources.Res
 import org.luckyobserver.getafterit.resources.ic_chevron_right
 import org.luckyobserver.getafterit.resources.ic_history
+import org.luckyobserver.getafterit.resources.ic_route
+import org.luckyobserver.getafterit.resources.ic_timer
+import org.luckyobserver.getafterit.resources.ic_trending_up
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Surface
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import org.luckyobserver.getafterit.metrics.Calendar
@@ -64,6 +86,7 @@ import org.luckyobserver.getafterit.metrics.Period
 import org.luckyobserver.getafterit.metrics.Records
 import org.luckyobserver.getafterit.metrics.RunSummary
 import org.luckyobserver.getafterit.settings.Settings
+import org.luckyobserver.getafterit.settings.SummaryStat
 import org.luckyobserver.getafterit.metrics.totals
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
@@ -94,6 +117,8 @@ fun HistoryScreen(
     onSaveAsRoute: (RunSummary) -> Unit,
     onDelete: (RunSummary) -> Unit,
     onOpen: (RunSummary) -> Unit,
+    /** An activity's map picture, small, for its thumbnail; null without positions. */
+    mapPicture: suspend (RunSummary) -> ImageBitmap?,
     modifier: Modifier = Modifier,
 ) {
     if (runs.isEmpty() && importProblems == null) {
@@ -118,6 +143,8 @@ fun HistoryScreen(
     } else {
         shown.span(cal)?.let { (from, until) -> cal.between(kept, from, until) } ?: kept
     }
+    var deleting by remember { mutableStateOf<RunSummary?>(null) }
+    deleting?.let { run -> DeleteDialog(run, onDismiss = { deleting = null }, onDelete = { onDelete(run) }) }
     LazyColumn(modifier) {
         item {
             OutlinedTextField(
@@ -149,7 +176,7 @@ fun HistoryScreen(
                 }
             }
         }
-        if (words.isEmpty()) item { Summary(kept, miles, settings, onOpen, cal, shown) { shown = it } }
+        if (words.isEmpty()) item { Summary(kept, miles, settings, onOpen, mapPicture, cal, shown) { shown = it } }
         else item {
             Text(if (listed.isEmpty()) "Nothing matches." else "${listed.size} found", style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(16.dp))
@@ -161,42 +188,126 @@ fun HistoryScreen(
             }
         }
         items(listed, key = { it.file }) { run ->
-            RunItem(run, miles, settings, onClick = { onOpen(run) }) {
+            RunItem(run, miles, settings, mapPicture, onClick = { onOpen(run) }) {
                 OverflowMenu("More for ${run.title}", buildList {
                     add("Share GPX" to { onShareRun(run) })
                     add("Attach photo or file" to { onAttach(run) })
                     if (!settings.isWorkout(run.activity)) add("Save as route" to { onSaveAsRoute(run) })
-                    add("Delete" to { onDelete(run) })
+                    add("Delete" to { deleting = run })
                 })
             }
         }
     }
 }
 
+/** The period's totals in a ruled grid of two columns, units in the labels, as the recording screen shows its stats. */
 @Composable
-internal fun RunItem(run: RunSummary, miles: Boolean, settings: Settings, onClick: () -> Unit, trailing: @Composable (() -> Unit)? = null) {
-    ListItem(
-        leadingContent = { Box(Modifier.size(12.dp).clip(CircleShape).background(Color(settings.colorOf(run.activity)))) },
-        headlineContent = {
-            Text(
-                if (settings.isWorkout(run.activity)) {
-                    "${formatDuration(run.elapsedMs / 1000)} · avg HR ${run.avgHr ?: "--"}"
-                } else if (settings.isSki(run.activity)) {
-                    "${run.skiRuns} runs · -${formatElevation(run.descentM.roundToLong(), miles)} · top ${formatSpeedMps(run.topSpeedMps, miles)}"
-                } else {
-                    "${formatDistance(run.distM, miles)} · ${formatDuration(run.movingMs / 1000)} · " +
-                        "+${formatElevation(run.gainM.toLong(), miles)}"
-                },
-            )
-        },
-        overlineContent = {
-            Text(listOf(formatDateTime(run.startMs, full = false), settings.nameOf(run.activity))
-                .filter { it.isNotEmpty() }.joinToString(" · "))
-        },
-        supportingContent = { Text(run.title) },
-        trailingContent = trailing,
-        modifier = Modifier.clickable(onClick = onClick),
-    )
+private fun Totals(totals: List<Triple<DrawableResource, String, String>>) {
+    val colors = MaterialTheme.colorScheme
+    Column {
+        for (pair in totals.chunked(2)) {
+            HorizontalDivider(color = colors.outlineVariant)
+            Row(Modifier.height(IntrinsicSize.Min)) {
+                pair.forEachIndexed { i, (icon, label, value) ->
+                    if (i == 1) VerticalDivider(color = colors.outlineVariant)
+                    val (number, unit) = splitUnit(value)
+                    Column(Modifier.weight(1f).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(painterResource(icon), null, tint = colors.onSurfaceVariant, modifier = Modifier.padding(end = 4.dp).size(16.dp))
+                            Text(if (unit == null) label else "$label ($unit)", style = MaterialTheme.typography.labelMedium,
+                                color = colors.onSurfaceVariant, maxLines = 1)
+                        }
+                        Text(number, style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
+                            maxLines = 1)
+                    }
+                }
+            }
+        }
+        HorizontalDivider(color = colors.outlineVariant)
+    }
+}
+
+/**
+ * An activity on a card edged in its activity's colour: name, date and outline, and the summary's first three stats,
+ * each by its icon.
+ */
+@Composable
+internal fun RunItem(
+    run: RunSummary, miles: Boolean, settings: Settings, mapPicture: suspend (RunSummary) -> ImageBitmap?, onClick: () -> Unit,
+    trailing: @Composable (() -> Unit)? = null,
+) {
+    val colors = MaterialTheme.colorScheme
+    val muted = colors.onSurfaceVariant
+    val color = Color(settings.colorOf(run.activity))
+    val bold = FontWeight.Bold
+    Surface(onClick = onClick, color = colors.surfaceContainerLow, shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+        Row(Modifier.height(IntrinsicSize.Min)) {
+            Box(Modifier.width(6.dp).fillMaxHeight().background(color))
+            Column(Modifier.weight(1f).padding(12.dp)) {
+                Row(verticalAlignment = Alignment.Top) {
+                    Column(Modifier.weight(1f)) {
+                        Text(run.title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = bold), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(listOf(formatDateTime(run.startMs, full = false), settings.nameOf(run.activity)).filter { it.isNotEmpty() }.joinToString(" · "),
+                            style = MaterialTheme.typography.labelMedium, color = muted)
+                    }
+                    if (run.outline.size > 1) {
+                        // The outline while the map picture is read, or drawn the first time.
+                        val picture by produceState<ImageBitmap?>(null, run.file, run.parts.size) { value = mapPicture(run) }
+                        picture?.let { Image(it, null, Modifier.size(THUMB_W, THUMB_H).clip(MaterialTheme.shapes.small), contentScale = ContentScale.Crop) }
+                            ?: Outline(run.outline, color)
+                    }
+                    // In a thumbnail's place, so the cards line up.
+                    else Box(Modifier.size(THUMB_W, THUMB_H).clip(MaterialTheme.shapes.small).background(colors.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(12.dp).clip(CircleShape).background(color))
+                    }
+                }
+                FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    settings.summaryOf(run.activity).take(3).forEach { stat ->
+                        val (number, unit) = splitUnit(summaryValue(stat, run, miles))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(painterResource(summaryIcon(stat)), stat.label, tint = muted, modifier = Modifier.padding(end = 4.dp).size(16.dp))
+                            Text(number, style = MaterialTheme.typography.titleMedium.copy(fontWeight = bold, fontFeatureSettings = "tnum"))
+                            (unit ?: COUNTED[stat])?.let { Text(" $it", style = MaterialTheme.typography.labelMedium, color = muted) }
+                        }
+                    }
+                }
+            }
+            trailing?.let { Box(Modifier.padding(top = 4.dp)) { it() } }
+        }
+    }
+}
+
+// What a number with no unit counts, where its icon alone doesn't say: an average and a maximum share the heart.
+private val COUNTED = mapOf(SummaryStat.AVG_HR to "avg", SummaryStat.MAX_HR to "max", SummaryStat.RUNS to "runs", SummaryStat.LIFTS to "lifts")
+
+// The map picture's shape.
+private val THUMB_W = 84.dp
+private val THUMB_H = 56.dp
+
+/** A small picture of the route [places] trace, in the activity's [color]. */
+@Composable
+private fun Outline(places: List<LatLon>, color: Color) {
+    val background = MaterialTheme.colorScheme.surfaceContainerHigh
+    Canvas(Modifier.size(THUMB_W, THUMB_H).clip(MaterialTheme.shapes.small).background(background).padding(6.dp)) {
+        // Longitude narrows away from the equator, so it's scaled to match latitude.
+        val xScale = cos(places.map { it.lat }.average() * PI / 180)
+        val xs = places.map { it.lon * xScale }
+        val ys = places.map { -it.lat }
+        val spanX = (xs.max() - xs.min()).coerceAtLeast(1e-9)
+        val spanY = (ys.max() - ys.min()).coerceAtLeast(1e-9)
+        val scale = minOf(size.width / spanX, size.height / spanY)
+        // Centred in the square, whichever way it's long.
+        val dx = (size.width - spanX * scale) / 2
+        val dy = (size.height - spanY * scale) / 2
+        val path = Path()
+        places.indices.forEach { i ->
+            val x = (dx + (xs[i] - xs.min()) * scale).toFloat()
+            val y = (dy + (ys[i] - ys.min()) * scale).toFloat()
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        drawPath(path, color, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
 }
 
 private const val WEEK_LABEL = "MMM d"
@@ -237,6 +348,7 @@ private fun Summary(
     miles: Boolean,
     settings: Settings,
     onOpen: (RunSummary) -> Unit,
+    mapPicture: suspend (RunSummary) -> ImageBitmap?,
     cal: Calendar,
     shown: Shown,
     onShown: (Shown) -> Unit,
@@ -299,14 +411,12 @@ private fun Summary(
             }
         }
         if (oneDay) return@Column
-        Row {
-            Total("Activities", current.count.toString(), Modifier.weight(1f))
-            Total("Time", formatDuration(current.movingMs / 1000), Modifier.weight(1f))
-        }
-        Row {
-            Total("Distance", formatDistance(current.distM, miles), Modifier.weight(1f))
-            Total("Climb", formatElevation(current.gainM.roundToLong(), miles), Modifier.weight(1f))
-        }
+        Totals(listOf(
+            Triple(Res.drawable.ic_history, "Activities", current.count.toString()),
+            Triple(Res.drawable.ic_timer, "Time", formatDuration(current.movingMs / 1000)),
+            Triple(Res.drawable.ic_route, "Distance", formatDistance(current.distM, miles)),
+            Triple(Res.drawable.ic_trending_up, "Climb", formatElevation(current.gainM.roundToLong(), miles)),
+        ))
         val days = Days(byDay, settings::colorOf, today, range?.let { it.first..it.second }, pick)
         when {
             range != null -> {
@@ -362,7 +472,7 @@ private fun Summary(
             Text(formatDay(cal.day(day.first()), full = true), style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(horizontal = 16.dp))
             day.forEach { run ->
-                RunItem(run, miles, settings, onClick = {
+                RunItem(run, miles, settings, mapPicture, onClick = {
                     dayRuns = null
                     onOpen(run)
                 })
@@ -391,7 +501,7 @@ internal fun recordItems(records: Records, miles: Boolean): List<Triple<String, 
     records.mostClimb?.let { Triple("Most climb", it, formatElevation(it.gainM.roundToLong(), miles)) },
     records.longestTime?.let { Triple("Longest time", it, formatDuration(it.movingMs / 1000)) },
     records.fastest?.let { Triple("Fastest (5 km+)", it, formatPace((it.movingMs / it.distM).roundToInt(), miles)) },
-    records.longestWorkout?.let { Triple("Longest workout", it, formatDuration(it.elapsedMs / 1000)) },
+    records.longestWorkout?.let { Triple("Longest workout", it, formatDuration(it.timeMs / 1000)) },
     records.highestAvgHr?.let { Triple("Highest workout avg HR", it, "${it.avgHr} bpm") },
     records.topSpeed?.let { Triple("Top speed skiing", it, formatSpeedMps(it.topSpeedMps, miles)) },
     records.mostVertical?.let { Triple("Most vertical in a ski day", it, "-" + formatElevation(it.descentM.roundToLong(), miles)) },
@@ -497,13 +607,5 @@ private fun DayCell(day: LocalDate, days: Days, compact: Boolean, modifier: Modi
                 color = if (stripes.isEmpty()) MaterialTheme.colorScheme.onSurface else Color.White,
             )
         }
-    }
-}
-
-@Composable
-private fun Total(label: String, value: String, modifier: Modifier) {
-    Column(modifier) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"))
     }
 }

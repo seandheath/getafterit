@@ -95,7 +95,12 @@ class Commands(
             }
             "rename-run" -> runs.rename(arg("file"), arg("title")).let { done() }
             "retype-run" -> runs.setActivity(arg("file"), arg("activity")).let { done() }
-            "note" -> runs.setBookmarkNote(arg("file"), number("time").toLong(), arg("note")).let { done() }
+            "note" -> {
+                val file = arg("file")
+                val time = number("time").toLong()
+                runs.setBookmarks(file, runs.track(file).bookmarks.map { if (it.timeMs == time) it.copy(note = arg("note")) else it })
+                done()
+            }
             "delete-run" -> runs.delete(arg("file")).let { done() }
             "import" -> {
                 val path = arg("path")

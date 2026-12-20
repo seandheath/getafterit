@@ -19,6 +19,23 @@ class WorkoutClockTest {
         assertNull(tabata.press(TimerProgress(), 5_000))
     }
 
+    // Lap presses learned late, in any order, give the timer live presses would have.
+    @Test fun aReplayOfThePressesIsTheTimerAsPressedLive() {
+        val window = WorkoutTimer(TimerMode.WINDOW, rounds = 5, workS = 180)
+        val live = window.press(window.press(TimerProgress(), 150_000)!!.copy(pressedAt = listOf(150_000)), 300_000)!!
+        val replayed = window.replay(listOf(300_000, 150_000, 170_000)) { it }
+        assertEquals(listOf(150_000L, 300_000L), replayed.pressedAt, "the press in the rest meant nothing")
+        assertEquals(window.advance(live, 400_000).first.roundWorkMs, window.advance(replayed, 400_000).first.roundWorkMs)
+    }
+
+    @Test fun roundsStartAtTheirPressesOrTheirTimes() {
+        val countdown = WorkoutTimer(TimerMode.COUNTDOWN, rounds = 2)
+        assertEquals(listOf(10L), countdown.roundStarts(countdown.replay(listOf(10, 20)) { it }) { it }, "the last round's press ends the workout")
+        val tabata = WorkoutTimer(TimerMode.INTERVALS, rounds = 3, workS = 20, restS = 10)
+        // A 5 s pause after the start puts each round 5 s later on the clock.
+        assertEquals(listOf(35_000L, 65_000L), tabata.roundStarts(tabata.advance(TimerProgress(), 90_000).first) { it + 5_000 })
+    }
+
     // 5 rounds of 3 minutes: rest the remainder of each.
     @Test fun aRoundWindowRestsOutTheRoundOnceTheWorkIsDone() {
         val window = WorkoutTimer(TimerMode.WINDOW, rounds = 5, workS = 180)

@@ -12,7 +12,6 @@ import org.luckyobserver.getafterit.peripheral.PeripheralStatus
 import org.luckyobserver.getafterit.peripheral.PeripheralView
 import org.luckyobserver.getafterit.settings.Settings
 import org.luckyobserver.getafterit.ui.Callout
-import org.luckyobserver.getafterit.ui.Group
 import org.luckyobserver.getafterit.ui.Status
 import org.luckyobserver.getafterit.ui.StatusDot
 import org.luckyobserver.getafterit.ui.SwitchRow
@@ -42,6 +41,7 @@ class PebbleState(
 
 /** What the app shows of the Pebble with the saved [settings]. */
 fun pebbleView(settings: Settings, p: PebbleState) = PeripheralView(
+    name = "Pebble",
     status = if (!settings.pebble) null else PeripheralStatus(
         headline = p.update ?: if (p.connected) "Watch connected" else "Watch not connected",
         detail = when {
@@ -58,28 +58,26 @@ fun pebbleView(settings: Settings, p: PebbleState) = PeripheralView(
         }
     },
     settingsGroup = { s, onEdit ->
-        Group("Pebble") {
-            SwitchRow("Use a Pebble", "The Get After It watch app shows and controls your activities", s.pebble) {
-                onEdit(s.withPebble(it))
+        SwitchRow("Use a Pebble", "The Get After It watch app shows and controls your activities", s.pebble) {
+            onEdit(s.withPebble(it))
+        }
+        if (s.pebble) {
+            val (status, text, action) = when {
+                !p.bluetooth -> Triple(Status.BROKEN, "Allow Bluetooth", p.onAllowBluetooth)
+                !p.paired -> Triple(Status.BROKEN, "Pair the watch so it can start activities while this app is closed", p.onPair)
+                p.update != null -> Triple(Status.BROKEN, p.update, null)
+                p.connected -> Triple(Status.WORKING, "Watch connected", null)
+                else -> Triple(Status.BROKEN, "Watch not connected: open the Pebble app and check the watch is paired", null)
             }
-            if (s.pebble) {
-                val (status, text, action) = when {
-                    !p.bluetooth -> Triple(Status.BROKEN, "Allow Bluetooth", p.onAllowBluetooth)
-                    !p.paired -> Triple(Status.BROKEN, "Pair the watch so it can start activities while this app is closed", p.onPair)
-                    p.update != null -> Triple(Status.BROKEN, p.update, null)
-                    p.connected -> Triple(Status.WORKING, "Watch connected", null)
-                    else -> Triple(Status.BROKEN, "Watch not connected: open the Pebble app and check the watch is paired", null)
-                }
-                ListItem(
-                    headlineContent = { Text(text) },
-                    leadingContent = { StatusDot(status) },
-                    modifier = if (action != null) Modifier.clickable(onClick = action) else Modifier,
-                )
-                if (!p.paired && p.noBondedPebble) {
-                    Callout("No Pebble among this phone's Bluetooth devices: turn Bluetooth on and pair the watch in the Pebble app, then tap again")
-                }
-                if (p.storageShort > 0) Callout("The watch's storage is full: its activities take ${p.storageShort} bytes. Remove activities")
+            ListItem(
+                headlineContent = { Text(text) },
+                leadingContent = { StatusDot(status) },
+                modifier = if (action != null) Modifier.clickable(onClick = action) else Modifier,
+            )
+            if (!p.paired && p.noBondedPebble) {
+                Callout("No Pebble among this phone's Bluetooth devices: turn Bluetooth on and pair the watch in the Pebble app, then tap again")
             }
+            if (p.storageShort > 0) Callout("The watch's storage is full: its activities take ${p.storageShort} bytes. Remove activities")
         }
     },
 )

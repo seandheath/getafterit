@@ -13,7 +13,7 @@ object Keys {
     // Wire keys are UInt on the Kotlin side (PebbleDictionary = Map<UInt, …>).
 
     // Watch → Companion
-    const val CMD_START:    UInt = 1u
+    const val RUN_AT:       UInt = 1u    // uint32, in every message while a run is under way on the watch: its start, Unix seconds
     const val CMD_STOP:     UInt = 2u
     const val ZOOM:         UInt = 3u    // int32, map zoom level
     const val SCROLL_X:     UInt = 4u    // int32, map dragged from the runner, screen pixels
@@ -28,7 +28,7 @@ object Keys {
     const val STORAGE:      UInt = 14u   // uint32, after new activities: the bytes of them the watch couldn't keep, 0 when it could
     const val WORKOUT:      UInt = 15u   // bytes: uint16 offset, then a piece of a watch workout record (parseWatchWorkout)
     const val WORKOUT_END:  UInt = 16u   // uint32: the record's length; acked once the workout is saved
-    const val QUEUED:       UInt = 17u   // uint8, with HELLO: workouts the watch stopped while the phone was away, still to send
+    const val QUEUED:       UInt = 17u   // uint8, in every message while there are any: workouts the watch stopped while the phone was away, still to send
     const val LAP_PRESSED:  UInt = 18u   // uint8, Lap pressed during a run: a new lap starts now
     const val STOPPED:      UInt = 19u   // uint8, with WORKOUT_END: the run was stopped on the watch, not sent while in progress
     const val PROTOCOL:     UInt = 20u   // uint16, the watch's Protocol version, in every message
@@ -36,16 +36,19 @@ object Keys {
 
     // Companion → Watch
     const val RUN_STARTED:  UInt = 110u
-    const val RUN_STOPPED:  UInt = 111u
+    const val RUN_STOPPED:  UInt = 111u  // no run, nor one set up: a run on the watch stops, and a ready one goes back to the list
+    // With no run: set up on the phone and waiting for Start, which the watch can press away from the phone; with the
+    // workout timer's TIMER_MODE, TIMER_SET_WORK_S, TIMER_SET_REST_S, TIMER_CAP_S and TIMER_ROUNDS when there is one.
+    const val READY:        UInt = 201u  // uint8: to the watch, a run set up on the phone; from it, in every message while it's waiting for Start
     const val SKI_DOWN:     UInt = 112u  // uint32, downhill distance in meters
     const val SKI_STATE:    UInt = 113u  // uint8, SkiState ordinal
     const val LAP:          UInt = 114u  // uint16, in every stats message: the lap under way, from 1 (Lap presses or a route's laps)
     const val ROUTE_LAPS:   UInt = 115u  // uint16, laps to follow it for, 0 to repeat until stopping
     const val LAP_REMAIN:   UInt = 116u  // int32, meters to the end of the lap
-    const val LAP_S:        UInt = 118u  // uint32, in every stats message: seconds into the lap, pauses included
+    const val LAP_S:        UInt = 118u  // uint32, in every stats message: seconds into the lap, pauses left out
     const val LAP_START_M:  UInt = 119u  // uint32, in every stats message: meters by the lap's start
     const val LAP_START_MOVING_S: UInt = 162u  // uint32, in every stats message: moving seconds by the lap's start
-    const val LAST_LAP_S:   UInt = 121u  // uint32, with the stats once a lap has ended: the last lap's seconds, pauses included
+    const val LAST_LAP_S:   UInt = 121u  // uint32, with the stats once a lap has ended: the last lap's seconds, pauses left out
     const val LAST_LAP_M:   UInt = 161u  // uint32, with LAST_LAP_S: the last lap's meters
     const val LAST_LAP_MOVING_S: UInt = 163u  // uint32, with LAST_LAP_S: the last lap's moving seconds
     const val SPLIT_START_MOVING_S: UInt = 164u  // uint32, in every stats message: moving seconds by the last whole mile or km
@@ -58,6 +61,13 @@ object Keys {
     const val TIMER_LEFT_S: UInt = 169u  // int32
     const val TIMER_ROUND_S: UInt = 173u  // uint32
     const val TIMER_WORK_S: UInt = 172u  // uint32
+    // With them, for the watch to run the timer on while it can't reach the phone: its mode (TimerMode ordinal),
+    // work, rest and cap (0 for none) seconds as set, and the finished rounds' work in seconds.
+    const val TIMER_MODE:   UInt = 192u  // uint8
+    const val TIMER_SET_WORK_S: UInt = 193u  // uint32
+    const val TIMER_SET_REST_S: UInt = 194u  // uint32
+    const val TIMER_CAP_S:  UInt = 195u  // uint32
+    const val TIMER_DONE_WORK_S: UInt = 196u  // uint32
     // In every stats message: seconds in the heart rate zone it's in now, then in zone 2 and above, 3 and above,
     // 4 and above, and 5; the top speed (cm/s); the sunset (Unix seconds), left out where the sun doesn't set.
     const val ZONE_NOW_S:   UInt = 174u  // uint32
@@ -93,8 +103,11 @@ object Keys {
     const val ELEV:         UInt = 127u  // int32, current elevation in meters
     const val REMAIN:       UInt = 128u  // int32, meters to the end of the course, -1 without one
     const val OFF_COURSE:   UInt = 129u  // uint8, 1 when off the route; the watch decides whether to warn
-    const val IMG_OFFSET:   UInt = 130u  // int32, byte offset into the 200x228 GColor8 image
+    const val IMG_OFFSET:   UInt = 130u  // int32, byte offset into the 200x228 image, two 4-bit palette indices a byte
     const val IMG_DATA:     UInt = 131u  // bytes
+    const val IMG_PALETTE:  UInt = 197u  // 16 GColor8 bytes, with the image's first piece
+    const val TIME_S:       UInt = 198u  // uint32, in every stats message: seconds since the start, pauses left out, as the phone's screen shows them from its next tick
+    const val TIME_NEXT_MS: UInt = 202u  // uint16, in every stats message: ms until the phone's screen next ticks, for the watch to tick with it
     const val MARKER_X:     UInt = 132u  // int32, position on the current image
     const val MARKER_Y:     UInt = 133u  // int32
     const val MARKER_DIR:   UInt = 134u  // int32, degrees clockwise from image up, -1 unknown
@@ -108,7 +121,7 @@ object Keys {
     const val SET_MILES:      UInt = 140u
     const val SET_MAX_HR:     UInt = 142u
     const val SET_ZONES:      UInt = 148u  // 5 bytes: the bpm each heart rate zone starts at, rising
-    const val SET_ACTIVITIES: UInt = 145u  // every activity: name, NUL, kind each
+    const val SET_ACTIVITIES: UInt = 145u  // every activity: name, NUL, kind, Pebble color, base, NUL, copied from (or nothing), NUL
     const val SET_MODE:       UInt = 146u  // index of the picked activity among them
     const val SET_PROTOCOL:   UInt = 153u  // uint16, the phone's Protocol version, with its settings
 }

@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import org.luckyobserver.getafterit.App
@@ -18,10 +19,27 @@ import org.luckyobserver.getafterit.R
  * Keeps the process in the foreground while an activity records, so Android doesn't reap it with the phone
  * locked. Started and stopped by [Tracker]. If Android kills the process mid-run, START_STICKY brings the
  * process back, and with it [Tracker], which resumes the run from its file.
+ *
+ * It also keeps the CPU awake: a workout has the GPS off, and with the screen off the phone would sleep, stalling
+ * its samples and the stats the watch listens for.
  */
 class RecordingService : Service() {
 
+    private val wakeLock by lazy {
+        getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "getafterit:recording")
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        wakeLock.acquire()
+    }
+
+    override fun onDestroy() {
+        wakeLock.release()
+        super.onDestroy()
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         ServiceCompat.startForeground(this, NOTIF_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)

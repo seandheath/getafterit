@@ -2,14 +2,19 @@ package org.luckyobserver.getafterit.metrics
 
 import kotlinx.io.files.Path
 import org.luckyobserver.getafterit.course.LatLon
+import org.luckyobserver.getafterit.ui.fixed
 import org.luckyobserver.getafterit.settings.TimerMode
 import org.luckyobserver.getafterit.settings.WorkoutTimer
+import org.luckyobserver.getafterit.exists
 import org.luckyobserver.getafterit.mkdirs
 import org.luckyobserver.getafterit.readText
+import org.luckyobserver.getafterit.writeText
+import kotlinx.io.IOException
 import kotlinx.io.files.SystemTemporaryDirectory
 import kotlin.math.sin
 import kotlin.random.Random
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.test.Test
 
@@ -69,6 +74,53 @@ class RunRecorderTest {
         val again = RunRecorder(dir, 3.0)
         again.resume(PaceFilter.STOPPED_MPS)
         assertEquals(listOf(lap), again.totals().laps)
+    }
+
+    @Test fun theLastBookmarkCanBeUndone() {
+        val recorder = RunRecorder(dir, 3.0)
+        recorder.start(PaceFilter.STOPPED_MPS)
+        recorder.runNorth(0, 100)
+        recorder.bookmark(50_000, "water")
+        recorder.bookmark(80_000, "oops")
+        recorder.deleteLastBookmark()
+        val file = recorder.finish(dir, "Run", null)!!
+        var track: Track? = null
+        readTracks(file.name, file.readText()) { track = it }
+        assertEquals(listOf(Bookmark(50_000, "water")), track!!.bookmarks)
+    }
+
+    @Test fun lapsAndBookmarksTheWatchKeptLandAtTheirTimesAndTheirPlaceInTheRun() {
+        val recorder = RunRecorder(dir, 3.0)
+        recorder.start(PaceFilter.STOPPED_MPS)
+        recorder.runNorth(0, 100)
+        recorder.lap(99_000)
+        recorder.bookmark(150_000, "water")
+        recorder.runNorth(100, 100)
+        // Pressed on the watch at 49 s, out of reach; the 99 s lap again, as the watch heard no reply to it.
+        recorder.fillGaps(HeartRateLog(0, emptyList(), 200_000, laps = listOf(49_000, 98_000), bookmarks = listOf(120_000)), stopped = false)
+        val laps = recorder.totals().laps
+        assertEquals(listOf(49_000L, 99_000L), laps.map { it.timeMs })
+        assertTrue(laps[0].distM < laps[1].distM, "the late lap starts where the run was at 49 s: $laps")
+        val file = recorder.finish(dir, "Run", null)!!
+        var track: Track? = null
+        readTracks(file.name, file.readText()) { track = it }
+        assertEquals(listOf(Bookmark(120_000, ""), Bookmark(150_000, "water")), track!!.bookmarks)
+    }
+
+    @Test fun lapsAndBookmarksUndoneStayUndoneWhenTheWatchSendsThemAgain() {
+        val recorder = RunRecorder(dir, 3.0)
+        recorder.start(PaceFilter.STOPPED_MPS)
+        recorder.runNorth(0, 100)
+        val watch = HeartRateLog(0, emptyList(), 200_000, laps = listOf(49_000), bookmarks = listOf(120_000))
+        recorder.fillGaps(watch, stopped = false)
+        recorder.deleteLastLap()
+        recorder.deleteLastBookmark()
+        recorder.fillGaps(watch, stopped = false)
+        assertEquals(emptyList(), recorder.totals().laps)
+        val file = recorder.finish(dir, "Run", null)!!
+        var track: Track? = null
+        readTracks(file.name, file.readText()) { track = it }
+        assertEquals(emptyList(), track!!.bookmarks)
     }
 
     @Test fun splitsAreTheMovingTimeAtEachWholeKmAndMile() {
@@ -153,15 +205,47 @@ class RunRecorderTest {
     }
 
     @Test fun numbersAreWrittenAsJavasFormatterWrites() {
-        assertEquals("101.3", fixed(101.26, 1))
-        assertEquals("101.3", fixed(101.25, 1))
-        assertEquals("-2.3", fixed(-2.25, 1))
-        assertEquals("0.05", fixed(0.049, 2))
-        assertEquals("3.00", fixed(3.0, 2))
+        assertEquals("101.3", 101.26.fixed(1))
+        assertEquals("101.3", 101.25.fixed(1))
+        assertEquals("-2.3", (-2.25).fixed(1))
+        assertEquals("0.05", 0.049.fixed(2))
+        assertEquals("3.00", 3.0.fixed(2))
     }
 
     @Test fun timesBetweenSecondsKeepTheirMilliseconds() {
         val gpx = RunRecorder.toGpx(Track("t", "running", listOf(listOf(TrackPoint(500L, 44.5, -70.25, null, null, null)))))
         assertTrue("<time>1970-01-01T00:00:00.500Z</time>" in gpx, gpx)
+    }
+
+    @Test fun failedFinishKeepsTheStagingFile() {
+        val recorder = RunRecorder(dir, 3.0)
+        recorder.start(PaceFilter.STOPPED_MPS)
+        recorder.runNorth(0, 5)
+        // A regular file where the runs directory should be makes finish() fail while writing.
+        val blocked = Path(dir, "not-a-dir").apply { writeText("x") }
+        assertFailsWith<IOException> { recorder.finish(blocked, "Run", null) }
+        assertTrue(Path(dir, "run.csv").exists())
+        val again = RunRecorder(dir, 3.0)
+        again.resume(PaceFilter.STOPPED_MPS)
+        assertEquals(5, again.segments().single().size)
+    }
+
+    @Test fun barometerBlendingStillFollowsUnderIntermittentGps() {
+        val recorder = RunRecorder(dir, 3.0)
+        recorder.start(PaceFilter.STOPPED_MPS)
+        var ele = 0.0
+        for (s in 0 until 3 * 3600) {
+            val acc = if (s % 60 == 0) 5f else 50f
+            ele = recorder.add(s * 1000L, null, null, 100.0, acc, 50 + 8.0 * s / 3600, null)!!
+        }
+        // Without keeping blendedAtMs on bad fixes, 24 m of baro drift would barely blend at all.
+        assertEquals(100.0, ele, 6.0)
+    }
+
+    @Test fun inaccurateInitialGpsAltitudeDoesNotLatchBaroOffset() {
+        val recorder = RunRecorder(dir, 3.0)
+        recorder.start(PaceFilter.STOPPED_MPS)
+        val ele = recorder.add(0L, null, null, 500.0, 80f, 50.0, null)!!
+        assertEquals(50.0, ele, 1e-6)
     }
 }

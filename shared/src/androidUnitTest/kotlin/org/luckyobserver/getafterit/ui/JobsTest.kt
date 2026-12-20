@@ -1,5 +1,6 @@
 package org.luckyobserver.getafterit.ui
 
+import org.luckyobserver.getafterit.metrics.STANDARD_EFFORTS
 import org.luckyobserver.getafterit.metrics.PaceFilter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,7 +51,7 @@ class JobsTest {
             kept += busy
         }
     }
-    private val runs = RunLibrary(Path(dir, "runs"), { listOf(100, 120, 140, 160, 180) }, { PaceFilter.STOPPED_MPS }, {}, {})
+    private val runs = RunLibrary(Path(dir, "runs"), { listOf(100, 120, 140, 160, 180) }, { PaceFilter.STOPPED_MPS }, { STANDARD_EFFORTS }, {}, {})
     private val pistes = PisteMap(Path(dir, "pistes"), {}, {})
 
     // No folder is picked, so the backup writes nothing.

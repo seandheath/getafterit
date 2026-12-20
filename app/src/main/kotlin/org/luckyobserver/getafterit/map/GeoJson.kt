@@ -26,8 +26,16 @@ fun importTrailMap(context: Context, uri: Uri) =
     import(context, OfflineMap.displayName(context, uri).substringBeforeLast('.')) { context.contentResolver.openInputStream(uri)!! }
 
 /** When OpenSkiMap last built its files, from its metadata. */
-fun openSkiMapBuiltMs(): Long = get("$OPENSKIMAP/metadata.json").use { input ->
-    Instant.parse(JSONObject(input.bufferedReader().readText()).getJSONObject("run").getString("finishedAt")).toEpochMilli()
+fun openSkiMapBuiltMs(): Long {
+    val url = "$OPENSKIMAP/metadata.json"
+    val conn = connect(url)
+    try {
+        if (conn.responseCode != 200) throw IOException("$url HTTP ${conn.responseCode}")
+        val body = conn.inputStream.bufferedReader().use { it.readText() }
+        return Instant.parse(JSONObject(body).getJSONObject("run").getString("finishedAt")).toEpochMilli()
+    } finally {
+        conn.disconnect()
+    }
 }
 
 /**
@@ -55,34 +63,49 @@ fun downloadOpenSkiMap(context: Context, file: String, onBytes: (Long) -> Unit, 
     val partEtag = File("$part.etag")
     target.parentFile!!.mkdirs()
     val url = "$OPENSKIMAP/geojson/$file.geojson"
-    val conn = connect(url)
-    // Asked for by name, the compressed bytes are handed over as they are instead of undone.
-    conn.setRequestProperty("Accept-Encoding", "gzip")
-    if (part.exists() && partEtag.exists()) {
-        conn.setRequestProperty("Range", "bytes=${part.length()}-")
-        conn.setRequestProperty("If-Range", partEtag.readText())
-    }
-    val resumed = when (conn.responseCode) {
-        206 -> true
-        200 -> false
-        else -> throw IOException("$url HTTP ${conn.responseCode}")
-    }
-    if (conn.contentEncoding != "gzip") throw IOException("$url came uncompressed")
-    if (!resumed) partEtag.writeText(conn.getHeaderField("ETag") ?: throw IOException("$url came without an ETag"))
-    conn.inputStream.use { input ->
-        FileOutputStream(part, resumed).use { out ->
-            val buffer = ByteArray(64 * 1024)
-            var read = if (resumed) part.length() else 0L
-            while (true) {
-                if (!active()) throw CancellationException("$file download cancelled")
-                val n = input.read(buffer)
-                if (n < 0) break
-                out.write(buffer, 0, n)
-                read += n
-                onBytes(read)
+    fun fetch(allowRange: Boolean): Boolean {
+        val conn = connect(url)
+        try {
+            // Asked for by name, the compressed bytes are handed over as they are instead of undone.
+            conn.setRequestProperty("Accept-Encoding", "gzip")
+            val sentRange = allowRange && part.exists() && partEtag.exists()
+            if (sentRange) {
+                conn.setRequestProperty("Range", "bytes=${part.length()}-")
+                conn.setRequestProperty("If-Range", partEtag.readText())
             }
+            val code = conn.responseCode
+            if (code == 416 && sentRange) {
+                part.delete()
+                partEtag.delete()
+                return true
+            }
+            val resumed = when (code) {
+                206 -> true
+                200 -> false
+                else -> throw IOException("$url HTTP $code")
+            }
+            if (conn.contentEncoding != "gzip") throw IOException("$url came uncompressed")
+            if (!resumed) partEtag.writeText(conn.getHeaderField("ETag") ?: throw IOException("$url came without an ETag"))
+            conn.inputStream.use { input ->
+                FileOutputStream(part, resumed).use { out ->
+                    val buffer = ByteArray(64 * 1024)
+                    var read = if (resumed) part.length() else 0L
+                    while (true) {
+                        if (!active()) throw CancellationException("$file download cancelled")
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        out.write(buffer, 0, n)
+                        read += n
+                        onBytes(read)
+                    }
+                }
+            }
+            return false
+        } finally {
+            conn.disconnect()
         }
     }
+    if (fetch(allowRange = true)) fetch(allowRange = false)
     if (!part.renameTo(target)) throw IOException("couldn't keep $target")
     partEtag.delete()
 }
@@ -101,30 +124,27 @@ fun openSkiMapAreas(context: Context): List<SkiArea> {
 internal fun skiAreas(input: InputStream): List<SkiArea> = features(input).mapNotNull { f ->
     val id = f.props?.get("id") ?: return@mapNotNull null
     val name = f.props["name"] ?: return@mapNotNull null
-    // Each polygon's outer ring.
-    val outlines = when (f.type) {
-        "Polygon" -> listOf(points(each(f.coordinates).first()))
-        "MultiPolygon" -> each(f.coordinates).map { points(each(it).first()) }
+    // Each polygon's outer ring, leaving out empty ones.
+    val polygons = when (f.type) {
+        "Polygon" -> listOf(f.coordinates)
+        "MultiPolygon" -> each(f.coordinates)
         else -> emptyList()
     }
+    val outlines = polygons.mapNotNull { each(it).firstOrNull() }.map(::points).filter { it.isNotEmpty() }
     val at = if (f.type == "Point") point(f.coordinates) else outlines.firstOrNull()?.let { ring -> LatLon(ring.map { it.lat }.average(), ring.map { it.lon }.average()) }
     at?.let { SkiArea(id, name, outlines, it) }
 }.toList()
 
 private const val OPENSKIMAP = "https://tiles.openskimap.org"
 private const val OPENSKIMAP_DIR = "openskimap"
+private const val CONNECT_TIMEOUT_MS = 10_000
 private const val READ_TIMEOUT_MS = 30_000
 
 private fun connect(url: String) = (URL(url).openConnection() as HttpURLConnection).apply {
     setRequestProperty("User-Agent", USER_AGENT)
+    connectTimeout = CONNECT_TIMEOUT_MS
     // A stalled connection fails, rather than leaving the download waiting for the system to drop it.
     readTimeout = READ_TIMEOUT_MS
-}
-
-private fun get(url: String): InputStream {
-    val conn = connect(url)
-    if (conn.responseCode != 200) throw IOException("$url HTTP ${conn.responseCode}")
-    return conn.inputStream
 }
 
 private fun import(context: Context, name: String, open: () -> InputStream) {

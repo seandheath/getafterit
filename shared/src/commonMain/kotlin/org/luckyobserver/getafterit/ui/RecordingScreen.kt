@@ -18,17 +18,27 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -48,19 +58,35 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import org.jetbrains.compose.resources.painterResource
 import org.luckyobserver.getafterit.resources.Res
+import org.luckyobserver.getafterit.resources.ic_downhill_skiing
+import org.luckyobserver.getafterit.resources.ic_favorite
+import org.luckyobserver.getafterit.resources.ic_flag
+import org.luckyobserver.getafterit.resources.ic_landscape
+import org.luckyobserver.getafterit.resources.ic_route
+import org.luckyobserver.getafterit.resources.ic_schedule
 import org.luckyobserver.getafterit.resources.ic_settings
+import org.luckyobserver.getafterit.resources.ic_speed
+import org.luckyobserver.getafterit.resources.ic_timer
+import org.luckyobserver.getafterit.resources.ic_trending_down
+import org.luckyobserver.getafterit.resources.ic_trending_up
+import org.luckyobserver.getafterit.resources.ic_wb_sunny
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.luckyobserver.getafterit.course.CourseStore
 import org.luckyobserver.getafterit.course.LatLon
 import org.luckyobserver.getafterit.peripheral.Stats
 import org.luckyobserver.getafterit.peripheral.TimerStats
 import org.luckyobserver.getafterit.recording.Phase
+import org.luckyobserver.getafterit.recording.TimerProgress
+import org.luckyobserver.getafterit.recording.stats
 import org.luckyobserver.getafterit.settings.TimerMode
 import org.luckyobserver.getafterit.settings.WorkoutTimer
 import org.luckyobserver.getafterit.recording.Gps
@@ -72,12 +98,17 @@ import org.luckyobserver.getafterit.settings.PhoneStat
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import kotlin.math.roundToLong
+import org.luckyobserver.getafterit.Alerts
 
 /** Same as holding Up on the watch's paused screen. */
 
 /** During an activity: the map behind a panel of large numbers, and hold to stop. The screen stays on. */
 @Composable
 fun RecordingScreen(
+    /** Set up and waiting for [onStart], before anything is recorded; [onCancel] goes back to setting up. */
+    ready: Boolean,
+    onStart: () -> Unit,
+    onCancel: () -> Unit,
     stats: Stats?,
     gps: Gps?,
     route: Progress?,
@@ -85,7 +116,6 @@ fun RecordingScreen(
     routeLaps: Int?,
     course: CourseStore.Saved?,
     trail: List<LatLon>,
-    nowMs: Long,
     miles: Boolean,
     /** The clock stat in 24-hour time. */
     clock24h: Boolean,
@@ -95,6 +125,8 @@ fun RecordingScreen(
     bookmarkNoteS: Int,
     /** Milliseconds Stop must be held. */
     stopHoldMs: Int,
+    /** Milliseconds Lap or Bookmark must be held to undo the last one. */
+    undoHoldMs: Int,
     /** Pause (true) or resume (false). */
     onPause: (Boolean) -> Unit,
     onStop: () -> Unit,
@@ -106,144 +138,292 @@ fun RecordingScreen(
     onLap: () -> Unit,
     /** Undoes the last lap, merging the lap under way into the one before. */
     onDeleteLap: () -> Unit,
+    /** Undoes the last bookmark; false when there was none. */
+    onDeleteBookmark: suspend () -> Boolean,
     onSettings: () -> Unit,
     map: MapSlot,
 ) {
+    // Ticks on each whole second while recording, so timers go up by one second without recomposing the root app.
+    var nowMs by remember { mutableStateOf(Clock.System.now().toEpochMilliseconds()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val next = (Clock.System.now().toEpochMilliseconds() / 1000 + 1) * 1000
+            delay(next - Clock.System.now().toEpochMilliseconds())
+            nowMs = next
+        }
+    }
+    var popup by remember { mutableStateOf<Pair<String, Long>?>(null) }  // what was pressed, and when, so a repeat shows again
+    fun pop(text: String) { popup = text to Clock.System.now().toEpochMilliseconds() }
+    val scope = rememberCoroutineScope { Alerts.handler }
+    LaunchedEffect(popup) {
+        delay(2000)
+        popup = null
+    }
     var marking by remember { mutableStateOf<Long?>(null) }  // when Bookmark was tapped, while its note is written
     marking?.let { timeMs ->
         BookmarkDialog(bookmarkNoteS, onDismiss = { marking = null }) {
             onBookmark(timeMs, it)
             marking = null
+            pop("Bookmark added")
         }
     }
     val workout = activity.kind == Kind.WORKOUT
+    val screens = activity.screens.filter { it.show.shows(course != null) }
+    val pager = rememberPagerState { screens.size }
+    // Without a map, the stats fill the screen.
+    // Once a swipe settles, not as it passes halfway, so the layout changes once.
+    val fill = workout || screens[pager.settledPage].statsOnly
 
     // The map takes only the space above the stats, so its centre, where the marker is, stays in view.
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (!workout) map(course, trail, Modifier.fillMaxSize())
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+            if (!fill) map(course, trail, Modifier.weight(1f).fillMaxWidth())
 
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(12.dp)) {
-                Surface(
-                    shape = CircleShape,
-                    color = if (paused) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.primaryContainer,
+            Surface(
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                tonalElevation = 2.dp,
+                shadowElevation = 8.dp,
+                modifier = if (fill) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = (if (fill) Modifier.statusBarsPadding() else Modifier).navigationBarsPadding().padding(horizontal = 20.dp, vertical = 16.dp),
                 ) {
-                    val skiState = stats?.skiState?.takeIf { activity.kind == Kind.SKI }
-                    val state = when (skiState) {
-                        SkiState.RUN -> " · on a run"
-                        SkiState.LIFT -> " · on a lift"
-                        else -> ""
+                    // The stats come every few seconds; the timers count on each second between them.
+                    val live = stats?.at(nowMs)
+                    // Ready shows the timer as it will start.
+                    (if (ready) timer?.stats(TimerProgress(), 0) else live?.timer)?.let { TimerPanel(it) }
+                    fun value(stat: PhoneStat) = statValue(stat, live, route, routeLaps, miles, nowMs, clock24h)
+                    // The activity, settings and GPS stay put beside the hero number as the screens swipe under them.
+                    Box(if (fill) Modifier.weight(1f) else Modifier) {
+                        HorizontalPager(pager, verticalAlignment = Alignment.Top) { page ->
+                            // Laid out as the screen showing is, which the pager's height follows, even for one swiped in.
+                            StatGrid(screens[page].stats, ::value, fill, if (fill) Modifier.fillMaxHeight() else Modifier)
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = if (paused) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.align(Alignment.TopStart),
+                        ) {
+                            val state = when (stats?.skiState?.takeIf { activity.kind == Kind.SKI }) {
+                                SkiState.RUN -> " · on a run"
+                                SkiState.LIFT -> " · on a lift"
+                                else -> ""
+                            }
+                            Text(if (ready) "${activity.name} · ready" else if (paused) "Paused" else activity.name + state, style = MaterialTheme.typography.titleSmall,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                        }
+                        Column(Modifier.align(Alignment.TopEnd), horizontalAlignment = Alignment.CenterHorizontally) {
+                            FilledTonalIconButton(onClick = onSettings) { Icon(painterResource(Res.drawable.ic_settings), "Settings") }
+                            if (!workout) GpsStatus(gps, miles)
+                        }
                     }
-                    Text(if (paused) "Paused" else activity.name + state, style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    if (screens.size > 1) Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        repeat(screens.size) {
+                            val color = if (it == pager.currentPage) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+                        }
+                    }
+                    if (ready) {
+                        Button(onClick = onStart, modifier = Modifier.fillMaxWidth().height(88.dp), shape = MaterialTheme.shapes.large) {
+                            Text("Start", style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold))
+                        }
+                        TextButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) { Text("Change setup") }
+                        return@Column
+                    }
+                    if (stats == null) Text("Starting…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(onClick = { onPause(!paused) }, modifier = Modifier.weight(1f).height(88.dp), shape = MaterialTheme.shapes.large,
+                            contentPadding = PaddingValues(horizontal = 8.dp)) {
+                            Text(if (paused) "Resume" else "Pause", style = MaterialTheme.typography.titleLarge, maxLines = 1)
+                        }
+                        when (timer?.mode) {
+                            null -> "Lap"
+                            TimerMode.COUNTER, TimerMode.COUNTDOWN -> "Round done"
+                            TimerMode.WINDOW -> "Work done"
+                            TimerMode.INTERVALS -> null  // the timer switches by itself
+                        }?.let {
+                            // A timer takes Lap only while working.
+                            val working = timer == null || stats?.timer?.phase == Phase.WORK
+                            TapOrHold(it, "Undo lap", undoHoldMs, !paused && working, timer == null, Modifier.weight(1f),
+                                onTap = {
+                                    onLap()
+                                    pop(if (timer != null) it else "Lap ${stats?.lap ?: 1} done · ${statValue(PhoneStat.LAP_TIME, stats?.at(nowMs), route, routeLaps, miles, nowMs, clock24h)}")
+                                },
+                                onHold = {
+                                    if ((stats?.lap ?: 0) > 1) {
+                                        onDeleteLap()
+                                        pop("Lap undone")
+                                    } else pop("No laps to undo")
+                                })
+                        }
+                        TapOrHold("Bookmark", "Undo bookmark", undoHoldMs, true, true, Modifier.weight(1f),
+                            onTap = { marking = Clock.System.now().toEpochMilliseconds() },
+                            onHold = { scope.launch { pop(if (onDeleteBookmark()) "Bookmark undone" else "No bookmarks to undo") } })
+                    }
+                    HoldToStop("Hold to stop ${activity.name.lowercase()}", stopHoldMs, onStop)
                 }
-                Spacer(Modifier.weight(1f))
-                if (!workout) GpsStatus(gps, miles)
-                FilledTonalIconButton(onClick = onSettings) { Icon(painterResource(Res.drawable.ic_settings), "Settings") }
             }
         }
-
-        Surface(
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            tonalElevation = 2.dp,
-            shadowElevation = 8.dp,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                modifier = Modifier.navigationBarsPadding().padding(horizontal = 20.dp, vertical = 16.dp),
+        // Confirms a press for 2 s, since a glance mid-run can't tell a tap that landed from one that didn't.
+        popup?.let { (text, _) ->
+            Surface(
+                shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.inverseSurface, shadowElevation = 8.dp,
+                modifier = Modifier.align(Alignment.Center).padding(24.dp),
             ) {
-                // The stats come every few seconds; the timers count on each second between them.
-                val live = stats?.at(nowMs)
-                live?.timer?.let { TimerPanel(it, timer?.mode == TimerMode.COUNTDOWN) }
-                val screens = activity.phoneScreens
-                val pager = rememberPagerState { screens.size }
-                fun value(stat: PhoneStat) = statValue(stat, live, route, routeLaps, miles, nowMs, clock24h)
-                HorizontalPager(pager, verticalAlignment = Alignment.Top) { page ->
-                    val (big, a, b, c, d) = screens[page]
-                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Stat(big, value(big), MaterialTheme.typography.displayLarge)
-                        StatRow(a to value(a), b to value(b))
-                        StatRow(c to value(c), d to value(d))
-                    }
-                }
-                if (screens.size > 1) Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    repeat(screens.size) {
-                        val color = if (it == pager.currentPage) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                        Box(Modifier.size(8.dp).clip(CircleShape).background(color))
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        stats?.let { "Updated ${(nowMs - it.atMs).coerceAtLeast(0) / 1000} s ago" } ?: "Starting…",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    stats?.lap?.takeIf { it > 1 && timer == null }?.let { lap ->
-                        TextButton(onClick = onDeleteLap) { Text("Merge lap $lap into lap ${lap - 1}") }
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    FilledTonalButton(onClick = { onPause(!paused) }, modifier = Modifier.weight(1f)) { Text(if (paused) "Resume" else "Pause") }
-                    when (timer?.mode) {
-                        null -> "Lap"
-                        TimerMode.COUNTER, TimerMode.COUNTDOWN -> "Round done"
-                        TimerMode.WINDOW -> "Work done"
-                        TimerMode.INTERVALS -> null  // the timer switches by itself
-                    }?.let {
-                        // A timer takes Lap only while working.
-                        val working = timer == null || stats?.timer?.phase == Phase.WORK
-                        FilledTonalButton(onClick = onLap, enabled = !paused && working, modifier = Modifier.weight(1f)) { Text(it) }
-                    }
-                    FilledTonalButton(onClick = { marking = Clock.System.now().toEpochMilliseconds() }, modifier = Modifier.weight(1f)) { Text("Bookmark") }
-                }
-                HoldToStop("Hold to stop ${activity.name.lowercase()}", stopHoldMs, onStop)
+                Text(text, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(horizontal = 32.dp, vertical = 24.dp))
             }
         }
     }
 }
 
-/** The round and phase, the time left in it (or into the round, when nothing ends it) and the work so far. */
+/**
+ * The round and phase, in the phase's colour: the time left in it (or into the round, when nothing ends it), how far
+ * through it the workout is, and the work so far.
+ */
 @Composable
-private fun TimerPanel(t: TimerStats, countdown: Boolean) {
+private fun TimerPanel(t: TimerStats) {
+    val colors = MaterialTheme.colorScheme
     val left = t.leftMs?.let { (it + 999) / 1000 }
     val phase = when (t.phase) {
         Phase.WORK -> "Work"
         Phase.REST -> "Rest"
         Phase.DONE -> "Done"
     }
-    val color = if (t.phase == Phase.REST) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
-    Column(Modifier.clearAndSetSemantics {
-        contentDescription = "Round ${t.round}, $phase, ${left?.let { "${formatDuration(it)} left" } ?: ""}"
-    }) {
-        Text((if (countdown) "${t.rounds - t.round + 1} rounds left" else "Round ${t.round}" + (if (t.rounds > 0) " of ${t.rounds}" else "")) + " · $phase",
-            style = MaterialTheme.typography.titleLarge, color = color)
-        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(
-                when {
-                    t.phase == Phase.DONE -> formatDuration(t.workMs / 1000)
-                    left != null -> formatDuration(left)
-                    else -> formatDuration(t.roundMs / 1000)
-                },
-                style = MaterialTheme.typography.displayLarge.tabular(), color = color,
-            )
-            Text(
-                when {
-                    t.phase == Phase.DONE -> "of work"
-                    left != null -> "left"
-                    else -> "this round"
-                },
-                style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 12.dp),
-            )
-        }
-        if (t.phase != Phase.DONE) {
-            Text("Work so far ${formatDuration(t.workMs / 1000)}", style = MaterialTheme.typography.titleMedium)
+    val round = if (t.rounds > 0) "${t.round}/${t.rounds}" else "${t.round}"
+    val time = formatDuration(when {
+        t.phase == Phase.DONE -> t.workMs / 1000
+        left != null -> left
+        else -> t.roundMs / 1000
+    })
+    val timeLabel = when {
+        t.phase == Phase.DONE -> "Work done"
+        left != null -> "$phase left"
+        else -> "This round"
+    }
+    // How long the phase under way lasts, when something ends it.
+    val spanMs = t.timer?.let {
+        when (it.mode) {
+            TimerMode.INTERVALS -> (if (t.phase == Phase.REST) it.restS else it.workS) * 1000L
+            TimerMode.WINDOW -> it.workS * 1000L
+            TimerMode.COUNTER, TimerMode.COUNTDOWN -> it.capS?.times(1000L)
         }
     }
+    val through = if (spanMs != null && spanMs > 0 && t.leftMs != null && t.phase != Phase.DONE) 1f - t.leftMs.toFloat() / spanMs else null
+    val (fill, ink) = when (t.phase) {
+        Phase.WORK -> colors.primary to colors.onPrimary
+        Phase.REST -> colors.tertiary to colors.onTertiary
+        Phase.DONE -> colors.secondary to colors.onSecondary
+    }
+    val bold = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+    Surface(
+        color = fill, contentColor = ink, shape = MaterialTheme.shapes.large,
+        modifier = Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = "Round $round, $phase, $timeLabel $time" },
+    ) {
+        Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(Modifier.fillMaxWidth()) {
+                Text("Round $round", style = bold)
+                Spacer(Modifier.weight(1f))
+                Text(phase.uppercase(), style = bold)
+            }
+            val big = MaterialTheme.typography.displayLarge
+            Text(time, style = big.tabular().copy(fontWeight = FontWeight.Bold, fontSize = big.fontSize * 1.3f), maxLines = 1)
+            through?.let {
+                Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(ink.copy(alpha = 0.3f))) {
+                    Box(Modifier.fillMaxHeight().fillMaxWidth(it).clip(CircleShape).background(ink))
+                }
+            }
+            Text(if (t.phase == Phase.DONE) timeLabel else "$timeLabel · work so far ${formatDuration(t.workMs / 1000)}",
+                style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+        }
+    }
+}
+
+// As wide as most numbers get: a time under an hour, a pace, a heart rate, a distance.
+private const val SAMPLE_NUMBER = "88:88"
+
+/** [value] split into its number and its unit, when its last word has no digits. */
+internal fun splitUnit(value: String): Pair<String, String?> {
+    val unit = value.substringAfterLast(' ', "").takeIf { it.isNotEmpty() && it.none(Char::isDigit) }
+    return (if (unit == null) value else value.dropLast(unit.length + 1)) to unit
+}
+
+/**
+ * The first stat big and centred, the rest in a ruled grid of two columns, units in the labels so the numbers line up.
+ * With [fill], each number grows to the largest size its share of the space holds.
+ */
+@Composable
+private fun StatGrid(stats: List<PhoneStat>, value: (PhoneStat) -> String, fill: Boolean, modifier: Modifier) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val bold = MaterialTheme.typography.displaySmall.tabular().copy(fontWeight = FontWeight.Bold)
+    // An empty slot keeps its space, so the screens line up as they're swiped.
+    @Composable fun Cell(stat: PhoneStat, numberStyle: TextStyle, labelStyle: TextStyle, modifier: Modifier) {
+        val (number, unit) = splitUnit(value(stat))
+        val label = if (stat == PhoneStat.EMPTY) "" else if (unit == null) stat.label else "${stat.label} ($unit)"
+        Column(modifier.clearAndSetSemantics { contentDescription = "$label ${value(stat)}" }, horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                statIcon(stat)?.let {
+                    Icon(painterResource(it), null, tint = muted,
+                        modifier = Modifier.padding(end = 6.dp).size(with(LocalDensity.current) { labelStyle.fontSize.toDp() * 1.2f }))
+                }
+                Text(label, style = labelStyle, color = muted)
+            }
+            // Filling the screen, as big as a sample number fits its share of the space, so the size holds still as the
+            // values come and change; either way, a longer number shrinks to fit.
+            var space by remember { mutableStateOf(IntSize.Zero) }
+            val measurer = rememberTextMeasurer()
+            val max = if (!fill || space == IntSize.Zero) numberStyle.fontSize else remember(space, numberStyle) {
+                fun fits(sp: Int) = measurer.measure(SAMPLE_NUMBER, numberStyle.copy(fontSize = sp.sp)).size
+                    .let { it.width <= space.width && it.height <= space.height }
+                var lo = 8
+                var hi = 400
+                while (lo < hi) {
+                    val mid = (lo + hi + 1) / 2
+                    if (fits(mid)) lo = mid else hi = mid - 1
+                }
+                lo.sp
+            }
+            Box((if (fill) Modifier.weight(1f) else Modifier).fillMaxWidth().padding(horizontal = 8.dp).onSizeChanged { space = it },
+                contentAlignment = Alignment.Center) {
+                Text(number, style = numberStyle, maxLines = 1, autoSize = TextAutoSize.StepBased(maxFontSize = max))
+            }
+        }
+    }
+    Column(modifier.fillMaxWidth()) {
+        val big = MaterialTheme.typography.displayLarge
+        Cell(stats.first(), big.tabular().copy(fontWeight = FontWeight.Bold, fontSize = big.fontSize * 1.4f), MaterialTheme.typography.titleMedium,
+            Modifier.fillMaxWidth().then(if (fill) Modifier.weight(1.5f) else Modifier).padding(start = 56.dp, end = 56.dp, bottom = 12.dp))
+        for (pair in stats.drop(1).chunked(2)) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row((if (fill) Modifier.weight(1f) else Modifier).height(IntrinsicSize.Min)) {
+                pair.forEachIndexed { i, stat ->
+                    if (i == 1) VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Cell(stat, bold, MaterialTheme.typography.labelLarge, Modifier.weight(1f).fillMaxHeight().padding(vertical = 10.dp))
+                }
+            }
+        }
+    }
+}
+
+private fun statIcon(stat: PhoneStat) = when (stat) {
+    PhoneStat.TIME, PhoneStat.ELAPSED, PhoneStat.MOVING_TIME, PhoneStat.LAP_TIME, PhoneStat.LAST_LAP_TIME, PhoneStat.SPLIT_TIME,
+    PhoneStat.LAST_SPLIT_TIME, PhoneStat.LAST_RUN_TIME, PhoneStat.ON_RUNS, PhoneStat.ON_LIFTS -> Res.drawable.ic_timer
+    PhoneStat.CLOCK, PhoneStat.LAP_ETA -> Res.drawable.ic_schedule
+    PhoneStat.DISTANCE, PhoneStat.LAP_DISTANCE, PhoneStat.LAST_RUN_DISTANCE, PhoneStat.LONGEST_RUN -> Res.drawable.ic_route
+    PhoneStat.PACE, PhoneStat.AVG_PACE, PhoneStat.AVG_SPEED, PhoneStat.SPEED, PhoneStat.LAP_PACE, PhoneStat.LAP_SPEED, PhoneStat.LAST_LAP_PACE,
+    PhoneStat.LAST_LAP_SPEED, PhoneStat.SPLIT_PACE, PhoneStat.LAST_SPLIT_PACE, PhoneStat.TOP_SPEED, PhoneStat.MAX_SPEED,
+    PhoneStat.LAST_RUN_TOP_SPEED, PhoneStat.LAST_RUN_SPEED -> Res.drawable.ic_speed
+    PhoneStat.CLIMB, PhoneStat.CLIMB_TO_GO, PhoneStat.ABOVE_BASE -> Res.drawable.ic_trending_up
+    PhoneStat.DESCENT, PhoneStat.DOWNHILL, PhoneStat.VERTICAL, PhoneStat.LAST_RUN_VERTICAL, PhoneStat.AVG_VERTICAL, PhoneStat.TALLEST_RUN -> Res.drawable.ic_trending_down
+    PhoneStat.HEART_RATE, PhoneStat.AVG_HR, PhoneStat.ZONE_NOW, PhoneStat.ZONE_2_UP, PhoneStat.ZONE_3_UP, PhoneStat.ZONE_4_UP, PhoneStat.ZONE_5 -> Res.drawable.ic_favorite
+    PhoneStat.LAP, PhoneStat.TO_GO, PhoneStat.LAP_TO_GO -> Res.drawable.ic_flag
+    PhoneStat.RUNS -> Res.drawable.ic_downhill_skiing
+    PhoneStat.PEAK_ALTITUDE -> Res.drawable.ic_landscape
+    PhoneStat.DAYLIGHT -> Res.drawable.ic_wb_sunny
+    PhoneStat.EMPTY -> null
 }
 
 // Tabular figures keep the digits from shifting as they tick.
@@ -255,11 +435,13 @@ private fun statValue(
 ): String = when (stat) {
     PhoneStat.EMPTY -> ""
     PhoneStat.CLOCK -> formatClock(nowMs, clock24h)
-    PhoneStat.TIME -> stats?.let { formatDuration(it.elapsedMs / 1000) }
+    PhoneStat.TIME -> stats?.let { formatDuration(it.timeMs / 1000) }
+    PhoneStat.ELAPSED -> stats?.let { formatDuration(it.elapsedMs / 1000) }
     PhoneStat.MOVING_TIME -> stats?.let { formatDuration(it.movingMs / 1000) }
     PhoneStat.DISTANCE -> stats?.let { formatDistance(it.distM.toDouble(), miles) }
     PhoneStat.PACE -> formatPace(stats?.paceSKm, miles)
     PhoneStat.AVG_PACE -> formatPace(stats?.takeIf { it.distM > 0 }?.let { (it.movingMs / it.distM).toInt() }, miles)
+    PhoneStat.AVG_SPEED -> formatSpeed(stats?.takeIf { it.distM > 0 }?.let { (it.movingMs / it.distM).toInt() }, miles)
     PhoneStat.SPEED -> formatSpeed(stats?.paceSKm, miles)
     PhoneStat.CLIMB -> stats?.let { "+" + formatElevation(it.gainM, miles) }
     PhoneStat.DESCENT -> stats?.let { "-" + formatElevation(it.lossM, miles) }
@@ -267,7 +449,7 @@ private fun statValue(
     PhoneStat.AVG_HR -> stats?.avgHr?.toString()
     PhoneStat.TO_GO -> route?.remainingM?.let { formatDistance(it, miles) }
     PhoneStat.LAP -> stats?.let { s -> s.lap.toString() + (routeLaps?.takeIf { route != null && it > 1 }?.let { " of $it" } ?: "") }
-    PhoneStat.LAP_TIME -> stats?.let { formatDuration((it.elapsedMs - it.lapStartMs) / 1000) }
+    PhoneStat.LAP_TIME -> stats?.let { formatDuration((it.timeMs - it.lapStartMs) / 1000) }
     PhoneStat.LAP_DISTANCE -> stats?.let { formatDistance((it.distM - it.lapStartM).toDouble(), miles) }
     PhoneStat.LAP_PACE -> formatPace(stats?.let { lapPace(it.distM - it.lapStartM, (it.movingMs - it.lapStartMovingMs) / 1000) }, miles)
     PhoneStat.LAP_SPEED -> formatSpeed(stats?.let { lapPace(it.distM - it.lapStartM, (it.movingMs - it.lapStartMovingMs) / 1000) }, miles)
@@ -316,30 +498,13 @@ private fun lapPace(m: Long, s: Long): Int? = if (m < 10) null else (s * 1000 / 
 
 private fun splitM(miles: Boolean) = if (miles) METERS_PER_MILE else 1000.0
 
-/** An empty slot keeps its space, so the screens line up as they're swiped. */
-@Composable
-private fun Stat(stat: PhoneStat, value: String, style: TextStyle, modifier: Modifier = Modifier) {
-    val label = if (stat == PhoneStat.EMPTY) "" else stat.label
-    Column(modifier.clearAndSetSemantics { contentDescription = "$label $value" }) {
-        Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = style.tabular(), maxLines = 1)
-    }
-}
-
-@Composable
-private fun StatRow(left: Pair<PhoneStat, String>, right: Pair<PhoneStat, String>) {
-    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        Stat(left.first, left.second, MaterialTheme.typography.headlineLarge, Modifier.weight(1f))
-        Stat(right.first, right.second, MaterialTheme.typography.headlineLarge, Modifier.weight(1f))
-    }
-}
-
 /** Fills while held and stops once full, so a brush or a pocket tap can't end the activity. */
 @Composable
 private fun HoldToStop(label: String, holdMs: Int, onStop: () -> Unit) {
     val stop by rememberUpdatedState(onStop)
+    val currentHoldMs by rememberUpdatedState(holdMs)
     val progress = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
+    val scope = rememberCoroutineScope { Alerts.handler }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -350,7 +515,7 @@ private fun HoldToStop(label: String, holdMs: Int, onStop: () -> Unit) {
             .pointerInput(Unit) {
                 detectTapGestures(onPress = {
                     val filling = scope.launch {
-                        progress.animateTo(1f, tween(holdMs, easing = LinearEasing))
+                        progress.animateTo(1f, tween(currentHoldMs, easing = LinearEasing))
                         stop()
                     }
                     tryAwaitRelease()
@@ -370,6 +535,56 @@ private fun HoldToStop(label: String, holdMs: Int, onStop: () -> Unit) {
         val filled = progress.value > 0.5f  // the fill has passed the centred text
         Text(label, style = MaterialTheme.typography.titleMedium,
             color = if (filled) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onErrorContainer)
+    }
+}
+
+/** A button that does [onTap] when tapped and, held, fills over [holdMs] showing [holdText] and then does [onHold]. */
+@Composable
+private fun TapOrHold(text: String, holdText: String, holdMs: Int, tapEnabled: Boolean, holdEnabled: Boolean, modifier: Modifier, onTap: () -> Unit, onHold: () -> Unit) {
+    val tap by rememberUpdatedState(onTap)
+    val hold by rememberUpdatedState(onHold)
+    val currentHoldMs by rememberUpdatedState(holdMs)
+    val canTap by rememberUpdatedState(tapEnabled)
+    val canHold by rememberUpdatedState(holdEnabled)
+    val progress = remember { Animatable(0f) }
+    var holding by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope { Alerts.handler }
+    val colors = MaterialTheme.colorScheme
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .height(88.dp)
+            .clip(MaterialTheme.shapes.large)
+            .background(if (tapEnabled) colors.primary else colors.onSurface.copy(alpha = 0.12f))
+            .pointerInput(Unit) {
+                detectTapGestures(onPress = {
+                    val filling = scope.launch {
+                        delay(viewConfiguration.longPressTimeoutMillis)
+                        if (!canHold) return@launch
+                        holding = true
+                        progress.animateTo(1f, tween(currentHoldMs, easing = LinearEasing))
+                        hold()
+                    }
+                    val released = tryAwaitRelease()
+                    filling.cancel()
+                    if (!holding && released && canTap) tap()
+                    holding = false
+                    progress.snapTo(0f)
+                })
+            }
+            .semantics {
+                contentDescription = text
+                if (tapEnabled) onClick(text) { tap(); true }
+                if (holdEnabled) onLongClick(holdText) { hold(); true }
+            },
+    ) {
+        Box(Modifier.align(Alignment.CenterStart).fillMaxHeight().fillMaxWidth(progress.value).background(colors.error))
+        Text(if (holding) holdText else text, style = MaterialTheme.typography.titleLarge, maxLines = 1,
+            color = when {
+                holding -> colors.onError
+                tapEnabled -> colors.onPrimary
+                else -> colors.onSurface.copy(alpha = 0.38f)
+            })
     }
 }
 

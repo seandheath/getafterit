@@ -28,8 +28,14 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
+import kotlinx.coroutines.withContext
 import kotlinx.io.files.Path
+import java.io.IOException
 import org.luckyobserver.getafterit.cdm.CdmManager
+import org.luckyobserver.getafterit.Alerts
 import org.luckyobserver.getafterit.hr.StrapStore
 import org.json.JSONObject
 import org.luckyobserver.getafterit.map.OfflineMap
@@ -49,7 +55,7 @@ class MainActivity : ComponentActivity(), Platform {
 
     private val state by lazy {
         val app = application as App
-        AppState(this, lifecycleScope, app.settings, app.runs, app.courses, app.pistes, app.tiles, app.backup, app.tracker, app.peripherals, app.jobs)
+        AppState(this, lifecycleScope + Alerts.handler, app.settings, app.runs, app.courses, app.pistes, app.tiles, app.backup, app.tracker, app.peripherals, app.jobs)
     }
     /** Runtime permission requests: location and notifications (API 33+). */
     private val runtimePermissionLauncher = registerForActivityResult(
@@ -77,7 +83,10 @@ class MainActivity : ComponentActivity(), Platform {
     private val attachLauncher = registerForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
-        if (uris.isNotEmpty()) state.attach(uris.map { uri -> PickedFile(displayName(uri)) { contentResolver.openInputStream(uri)!!.asSource() } })
+        if (uris.isNotEmpty()) state.attach(uris.map { uri ->
+            val name = displayName(uri)
+            PickedFile(name) { contentResolver.openInputStream(uri)?.asSource() ?: throw IOException("Couldn't open $name") }
+        })
     }
 
     private val photoLauncher = registerForActivityResult(ActivityResultContracts.TakePicture()) { state.photoTaken(it) }
@@ -90,7 +99,8 @@ class MainActivity : ComponentActivity(), Platform {
     private fun trackFilesIn(tree: Uri): List<Uri> {
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
         val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-        return contentResolver.query(children, columns, null, null, null)!!.use { c ->
+        val cursor = contentResolver.query(children, columns, null, null, null) ?: throw IOException("Couldn't list $tree")
+        return cursor.use { c ->
             buildList {
                 while (c.moveToNext()) {
                     if (c.getString(1).substringAfterLast('.').lowercase() in setOf("gpx", "kml", "kmz")) {
@@ -103,12 +113,15 @@ class MainActivity : ComponentActivity(), Platform {
 
     private fun trackFiles(uris: List<Uri>) = uris.map { uri ->
         val name = displayName(uri)
-        TrackFile(name) { contentResolver.openInputStream(uri)!!.use { trackText(name, it) } }
+        TrackFile(name) {
+            val input = contentResolver.openInputStream(uri) ?: throw IOException("Couldn't open $name")
+            input.use { trackText(name, it) }
+        }
     }
 
     private val openCourseLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
-    ) { uri -> if (uri != null) loadCourse(uri) }
+    ) { uri -> if (uri != null) loadCourse(uri, follow = true) }
 
     private val openMapLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -153,7 +166,7 @@ class MainActivity : ComponentActivity(), Platform {
         // setDecorFitsSystemWindows — that's a no-op when enforced). Insets
         // are consumed at the screen level.
         enableEdgeToEdge()
-        handleCourseIntent(intent)
+        if (savedInstanceState == null) handleCourseIntent(intent)
         setContent { App(state) }
     }
 
@@ -174,11 +187,14 @@ class MainActivity : ComponentActivity(), Platform {
             Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
             else -> null
         } ?: return
-        loadCourse(uri)
+        loadCourse(uri, follow = false)
     }
 
-    private fun loadCourse(uri: Uri) =
-        state.loadCourse(displayName(uri).removeSuffix(".gpx")) { contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() } }
+    private fun loadCourse(uri: Uri, follow: Boolean) =
+        state.loadCourse(displayName(uri).removeSuffix(".gpx"), follow) {
+            val input = contentResolver.openInputStream(uri) ?: throw IOException("Couldn't open route")
+            input.use { it.readBytes().decodeToString() }
+        }
 
     private fun displayName(uri: Uri): String =
         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
@@ -236,12 +252,20 @@ class MainActivity : ComponentActivity(), Platform {
     override fun share(title: String, files: List<Path>) =
         offer(title, files.map { File(it.toString()) }, "application/gpx+xml")
 
-    override fun shareImage(title: String, image: ImageBitmap) {
-        // Named for the activity, as the receiving app may show it; characters some apps refuse are dropped.
-        val file = File(cacheDir, "share/${title.replace(Regex("[^\\p{L}\\p{N} _-]"), "")}.png")
-        file.parentFile!!.mkdirs()
-        file.outputStream().use { image.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
-        offer(title, listOf(file), "image/png")
+    override fun shareImages(title: String, images: List<Pair<String, ImageBitmap>>) {
+        lifecycleScope.launch(Alerts.handler) {
+            val files = withContext(Dispatchers.IO) {
+                images.map { (name, image) ->
+                    // Named for the activity, as the receiving app may show it; characters some apps refuse are dropped.
+                    val safe = "$title $name".replace(Regex("[^\\p{L}\\p{N} _-]"), "").ifBlank { "activity" }
+                    val out = File(cacheDir, "share/$safe.png")
+                    out.parentFile!!.mkdirs()
+                    out.outputStream().use { image.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+                    out
+                }
+            }
+            offer(title, files, "image/png")
+        }
     }
 
     override fun openFile(file: Path) {

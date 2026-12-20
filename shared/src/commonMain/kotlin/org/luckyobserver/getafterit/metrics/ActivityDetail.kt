@@ -55,7 +55,7 @@ private const val CLIMB_MIN_M = 30.0
 // A climb ends once the elevation falls this far below its top.
 private const val CLIMB_DROP_M = 10.0
 // Heart rate counts toward a zone only across short gaps, like moving time.
-private const val ZONE_GAP_MS = 10_000L
+internal const val ZONE_GAP_MS = 10_000L
 
 /** The time in each heart rate zone, the zones starting at [zoneStarts] bpm; a gap over [ZONE_GAP_MS] between readings counts for none. */
 fun zoneMs(segments: List<List<TrackPoint>>, zoneStarts: List<Int>): List<Long> {
@@ -63,7 +63,7 @@ fun zoneMs(segments: List<List<TrackPoint>>, zoneStarts: List<Int>): List<Long> 
     for (segment in segments) {
         segment.zipWithNext { prev, p ->
             val dt = p.timeMs - prev.timeMs
-            if (p.hr != null && dt <= ZONE_GAP_MS) ms[zoneOf(p.hr, zoneStarts)] += dt
+            if (p.hr != null && dt in 1..ZONE_GAP_MS) ms[zoneOf(p.hr, zoneStarts)] += dt
         }
     }
     return ms.toList()
@@ -85,10 +85,11 @@ fun zoneStreakMs(segment: List<TrackPoint>, zoneStarts: List<Int>): Long {
     val last = readings.lastOrNull() ?: return 0
     var since = last
     for (p in readings.asReversed().drop(1)) {
-        if (since.timeMs - p.timeMs > ZONE_GAP_MS || zone(p.hr!!) != zone(last.hr!!)) break
+        val dt = since.timeMs - p.timeMs
+        if (dt !in 0..ZONE_GAP_MS || zone(p.hr!!) != zone(last.hr!!)) break
         since = p
     }
-    return last.timeMs - since.timeMs
+    return (last.timeMs - since.timeMs).coerceAtLeast(0)
 }
 
 /**
@@ -102,7 +103,7 @@ fun analyze(track: Track, splitM: Double, zoneStarts: List<Int>, stoppedMps: Dou
     val splits = mutableListOf<Split>()
     var splitStart = Mark(stats)
     val splitHr = mutableListOf<Int>()
-    val ski = SkiTracker()
+    val ski = SkiTracker(stoppedMps)
     val laps = mutableListOf<Split>()
     var lapStart = Mark(stats)
     val lapHr = mutableListOf<Int>()
@@ -137,6 +138,12 @@ fun analyze(track: Track, splitM: Double, zoneStarts: List<Int>, stoppedMps: Dou
         }
     }
     if (stats.distM - splitStart.distM >= 1) splits += split(stats, splitStart, splitHr)
+    while (lapTimes.isNotEmpty()) {
+        lapTimes.removeFirst()
+        laps += split(stats, lapStart, lapHr)
+        lapStart = Mark(stats)
+        lapHr.clear()
+    }
     if (track.laps.isNotEmpty()) laps += split(stats, lapStart, lapHr)
     ski.finish()
     val bookmarks = track.bookmarks.map { b -> BookmarkAt(samples.firstOrNull { it.point.timeMs >= b.timeMs } ?: samples.last(), b) }

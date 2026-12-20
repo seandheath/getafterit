@@ -3,8 +3,8 @@ package org.luckyobserver.getafterit.metrics
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 import org.luckyobserver.getafterit.course.LatLon
+import kotlin.math.pow
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 /** What the history screens show for one run, worked out once from its points. */
 @Serializable
@@ -40,7 +40,7 @@ data class RunSummary(
     /** The longest ski run's distance, and the biggest drop of one. */
     val longestRunM: Double,
     val tallestRunM: Double,
-    /** The fastest time in ms over each of [EFFORT_DISTANCES_M] it covers, and up each of [EFFORT_CLIMBS_M]. */
+    /** The fastest time in ms over each of [efforts]' distances it covers, and up each of its climbs. */
     val bestDistances: Map<Int, Long>,
     val bestClimbs: Map<Int, Long>,
     /** The time in each heart rate zone, and the bpm each zone started at then. */
@@ -50,12 +50,6 @@ data class RunSummary(
     val stoppedMps: Double,
     /** How hard it felt, 1 to 10, if rated. */
     val rpe: Int?,
-    /** How much the moving speed varied: its standard deviation over its mean; null with under a minute of speeds. */
-    val speedCv: Double?,
-    /** For an hour or more with heart rate: how far speed per heartbeat fell from the first half of the moving time to the second, in percent. */
-    val decouplingPct: Double?,
-    /** Median heart rate at each pace held for a minute or more, by the pace's [PACE_BAND_S] s/km band (its start). */
-    val hrByPace: Map<Int, Int>,
     /** The farthest it went in each of [FARTHEST_MINUTES], in m. */
     val farthestM: Map<Int, Double>,
     /** The most climbed in [CLIMB_RATE_MINUTES], as m an hour; null on a shorter activity. */
@@ -66,20 +60,27 @@ data class RunSummary(
     val notes: String,
     /** The middle of where it went, null without a position: for a ski day, its area. */
     val centre: LatLon?,
+    /** The elapsed time less pauses: the time its track segments span. */
+    val timeMs: Long,
+    /** Up to [OUTLINE_POINTS] places along where it went, evenly by point, for a small picture of the route. */
+    val outline: List<LatLon> = emptyList(),
+    /** The grade-adjusted speed in each heart rate zone, in m/s; null for a zone held under [GAP_MIN_MS] while moving. */
+    val gapMps: List<Double?> = emptyList(),
+    /** The best efforts looked for, those of every activity: a summary made for others is made again. */
+    val efforts: Efforts,
     /** The saved files this is made of: more than one for a ski day recorded in parts (see [skiDays]). */
     @Transient val parts: List<String> = listOf(file),
 )
 
 /**
- * Totals for [track], worked out from its points, with heart rate zones starting at [zoneStarts] bpm and moving
- * at [stoppedMps] or more.
+ * Totals for [track], worked out from its points, with heart rate zones starting at [zoneStarts] bpm, moving
+ * at [stoppedMps] or more, and the best [efforts].
  */
-fun summarize(file: String, track: Track, zoneStarts: List<Int>, stoppedMps: Double): RunSummary {
+fun summarize(file: String, track: Track, zoneStarts: List<Int>, stoppedMps: Double, efforts: Efforts): RunSummary {
     val stats = TrackStats(CLIMB_STEP_M, stoppedMps)
-    val ski = SkiTracker()
+    val ski = SkiTracker(stoppedMps)
     val distances = mutableListOf<Pair<Double, Long>>()
     val climbs = mutableListOf<Pair<Double, Long>>()
-    val moving = mutableListOf<Triple<Double, Long, Int?>>()  // distance, moving time and heart rate at each point
     track.segments.forEachIndexed { i, segment ->
         if (i > 0) {
             stats.newSegment()
@@ -90,7 +91,6 @@ fun summarize(file: String, track: Track, zoneStarts: List<Int>, stoppedMps: Dou
             ski.add(it)
             distances += stats.distM to it.timeMs
             climbs += stats.gainM to it.timeMs
-            moving += Triple(stats.distM, stats.movingMs, it.hr)
         }
     }
     ski.finish()
@@ -125,21 +125,31 @@ fun summarize(file: String, track: Track, zoneStarts: List<Int>, stoppedMps: Dou
         lifts = ski.lifts.size,
         longestRunM = runs.maxOfOrNull { it.distM } ?: 0.0,
         tallestRunM = runs.maxOfOrNull { it.dropM } ?: 0.0,
-        bestDistances = fastest(distances, EFFORT_DISTANCES_M),
-        bestClimbs = fastest(climbs, EFFORT_CLIMBS_M),
+        bestDistances = fastest(distances, efforts.distancesM),
+        bestClimbs = fastest(climbs, efforts.climbsM),
         zoneMs = zoneMs(track.segments, zoneStarts),
         zoneStarts = zoneStarts,
         stoppedMps = stoppedMps,
         rpe = track.rpe,
-        speedCv = speedCv(points),
-        decouplingPct = decoupling(moving),
-        hrByPace = hrByPace(points),
         farthestM = farthest(distances, FARTHEST_MINUTES),
         bestClimbRateMh = farthest(climbs, listOf(CLIMB_RATE_MINUTES))[CLIMB_RATE_MINUTES]?.let { it * 60 / CLIMB_RATE_MINUTES },
         climbingHr = climbingHr(points),
         notes = track.notes,
         centre = points.filter { it.lat != null }.takeIf { it.isNotEmpty() }?.let { at -> LatLon(at.map { it.lat!! }.average(), at.map { it.lon!! }.average()) },
+        timeMs = track.segments.sumOf { if (it.isEmpty()) 0L else it.last().timeMs - it.first().timeMs },
+        outline = outline(points.mapNotNull { p -> p.lat?.let { LatLon(it, p.lon!!) } }),
+        gapMps = gapByZone(points, distances.map { it.first }, zoneStarts, stoppedMps),
+        efforts = efforts,
     )
+}
+
+const val OUTLINE_POINTS = 48
+
+/** Every so many of [places], with the last, to make at most [OUTLINE_POINTS]. */
+internal fun outline(places: List<LatLon>): List<LatLon> {
+    if (places.size <= OUTLINE_POINTS) return places
+    val step = (places.size - 1) / (OUTLINE_POINTS - 1.0)
+    return List(OUTLINE_POINTS) { places[(it * step).roundToInt()] }
 }
 
 /** The average heart rate from the low to the high of each climb the activity's Climbs list. */
@@ -149,34 +159,38 @@ private fun climbingHr(points: List<TrackPoint>): Int? {
         .takeIf { it.isNotEmpty() }?.map { it.hr!! }?.average()?.roundToInt()
 }
 
-private fun speedCv(points: List<TrackPoint>): Double? {
-    val speeds = points.mapNotNull { it.speedMps }.filter { it > PaceFilter.STOPPED_MPS }
-    if (speeds.size < 60) return null
-    val mean = speeds.average()
-    return sqrt(speeds.sumOf { (it - mean) * (it - mean) } / speeds.size) / mean
+/**
+ * The time-weighted grade-adjusted speed of the moving [points] in each zone of [zoneStarts]: each speed scaled by
+ * how much harder or easier its grade is than flat, by Minetti's cost of running on a slope. The grade is over the
+ * last [GRADE_M] along [distM] (the distance at each point), steep ones held to [MAX_GRADE].
+ */
+private fun gapByZone(points: List<TrackPoint>, distM: List<Double>, zoneStarts: List<Int>, stoppedMps: Double): List<Double?> {
+    fun cost(i: Double) = 155.4 * i.pow(5) - 30.4 * i.pow(4) - 43.3 * i.pow(3) + 46.3 * i * i + 19.5 * i + 3.6
+    val ms = LongArray(zoneStarts.size)
+    val m = DoubleArray(zoneStarts.size)
+    var back = 0
+    for (i in 1 until points.size) {
+        while (back + 1 < i && distM[i] - distM[back + 1] >= GRADE_M) back++
+        val p = points[i]
+        val dt = p.timeMs - points[i - 1].timeMs
+        val hr = p.hr ?: continue
+        val speed = p.speedMps ?: continue
+        if (dt !in 1..ZONE_GAP_MS || speed <= stoppedMps) continue
+        val run = distM[i] - distM[back]
+        val rise = p.eleM?.let { e -> points[back].eleM?.let { e - it } }
+        val grade = if (rise != null && run >= GRADE_M) (rise / run).coerceIn(-MAX_GRADE, MAX_GRADE) else 0.0
+        val z = zoneOf(hr, zoneStarts)
+        ms[z] += dt
+        m[z] += speed * cost(grade) / cost(0.0) * dt
+    }
+    return List(zoneStarts.size) { z -> if (ms[z] >= GAP_MIN_MS) m[z] / ms[z] else null }
 }
 
-private fun decoupling(moving: List<Triple<Double, Long, Int?>>): Double? {
-    val (totalM, totalMs) = moving.last().let { it.first to it.second }
-    if (totalMs < DECOUPLING_MIN_MS || moving.none { it.third != null }) return null
-    val (first, second) = moving.partition { it.second <= totalMs / 2 }
-    fun ef(half: List<Triple<Double, Long, Int?>>, m: Double, ms: Long) =
-        half.mapNotNull { it.third }.takeIf { it.isNotEmpty() }?.average()?.let { hr -> m / ms / hr }
-    val half = first.last()
-    val a = ef(first, half.first, half.second) ?: return null
-    val b = ef(second, totalM - half.first, totalMs - half.second) ?: return null
-    return (a - b) / a * 100
-}
-
-private fun hrByPace(points: List<TrackPoint>): Map<Int, Int> = points
-    .filter { it.hr != null && (it.speedMps ?: 0.0) > PaceFilter.STOPPED_MPS }
-    .groupBy { (1000 / it.speedMps!!).toInt() / PACE_BAND_S * PACE_BAND_S }
-    .filterValues { it.size >= 60 }
-    .mapValues { (_, at) -> at.map { it.hr!! }.sorted()[at.size / 2] }
+/** How long a zone has to be held, moving, for its grade-adjusted speed to count. */
+const val GAP_MIN_MS = 2 * 60_000L
+private const val GRADE_M = 100.0
+private const val MAX_GRADE = 0.45
 
 /** How long a climb rate has to be held to count as [RunSummary.bestClimbRateMh]. */
 const val CLIMB_RATE_MINUTES = 10
 
-/** The width of [RunSummary.hrByPace]'s pace bands, in s/km. */
-const val PACE_BAND_S = 15
-private const val DECOUPLING_MIN_MS = 60 * 60_000L

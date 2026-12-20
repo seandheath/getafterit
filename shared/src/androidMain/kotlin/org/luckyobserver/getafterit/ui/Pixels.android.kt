@@ -4,12 +4,18 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
+import java.io.ByteArrayOutputStream
 import kotlinx.io.files.Path
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 
 actual fun imageOf(argb: IntArray, width: Int, height: Int): ImageBitmap =
     Bitmap.createBitmap(argb, width, height, Bitmap.Config.ARGB_8888).asImageBitmap()
+
+actual fun pngOf(argb: IntArray, width: Int, height: Int): ByteArray = ByteArrayOutputStream().use {
+    Bitmap.createBitmap(argb, width, height, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it)
+    it.toByteArray()
+}
 
 actual fun decodeImage(file: Path, minPx: Int): ImageBitmap? {
     val path = file.toString()

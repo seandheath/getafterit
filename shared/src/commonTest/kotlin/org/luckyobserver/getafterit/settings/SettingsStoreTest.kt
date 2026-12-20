@@ -8,16 +8,21 @@ import kotlinx.io.files.SystemTemporaryDirectory
 import kotlinx.io.writeString
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.luckyobserver.getafterit.Alerts
+import org.luckyobserver.getafterit.readText
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 class SettingsStoreTest {
     private val file = Path(SystemTemporaryDirectory, "settings-${Random.nextLong()}.json")
 
-    @AfterTest fun deleteFile() = SystemFileSystem.delete(file, mustExist = false)
+    @AfterTest fun deleteFile() {
+        SystemFileSystem.delete(file, mustExist = false)
+        SystemFileSystem.delete(Path("$file.unreadable"), mustExist = false)
+    }
 
     @Test fun withoutAFileTheSettingsAreTheDefaults() {
         assertEquals(Settings(), SettingsStore(file) {}.get())
@@ -46,8 +51,18 @@ class SettingsStoreTest {
         assertEquals(s, SettingsStore(file) {}.get())
     }
 
-    @Test fun aFileThatIsNotSettingsFails() {
+    @Test fun anUnreadableFileGivesTheDefaultsKeepsTheFileAndAlerts() {
         SystemFileSystem.sink(file).buffered().use { it.writeString("""{"miles": "yes"}""") }
-        assertFailsWith<IllegalArgumentException> { SettingsStore(file) {} }
+        assertEquals(Settings(), SettingsStore(file) {}.get())
+        assertEquals("""{"miles": "yes"}""", Path("$file.unreadable").readText())
+        assertTrue(Alerts.message.value!!.startsWith("Your settings couldn't be read"))
+        Alerts.dismiss()
+    }
+
+    @Test fun settingsItDoesntUnderstandAreIgnored() {
+        SystemFileSystem.sink(file).buffered().use { it.writeString("""{"miles": false, "futureField": 123, "zoneMethod": "FUTURE"}""") }
+        val s = SettingsStore(file) {}.get()
+        assertEquals(false, s.miles)
+        assertEquals(Settings().zoneMethod, s.zoneMethod)
     }
 }

@@ -87,4 +87,34 @@ class SkiRunsTest {
         assertEquals(1, s.runs.size)
         assertEquals(SkiState.RUN, s.state)
     }
+
+    @Test fun pauseAcrossElevationChangeDoesNotSynthesizeLiftOrRun() {
+        val s = SkiTracker()
+        leg(120, 1300.0, 1000.0, 10.0).forEach(s::add)
+        s.newSegment()
+        // Resumed 300 m higher after riding up while paused: no bogus lift synthesized.
+        t += 600
+        leg(30, 1300.0, 1300.0, 0.0).forEach(s::add)
+        s.finish()
+        assertEquals(1, s.runs.size)
+        assertEquals(0, s.lifts.size)
+    }
+
+    @Test fun shortPauseMidRunKeepsOneRun() {
+        val s = SkiTracker()
+        leg(60, 1300.0, 1150.0, 10.0).forEach(s::add)
+        s.newSegment()
+        t += 60
+        leg(60, 1150.0, 1000.0, 10.0).forEach(s::add)
+        s.finish()
+        assertEquals(297.5, s.runs.single().dropM, 0.1)
+        assertEquals(0, s.lifts.size)
+    }
+
+    @Test fun customStoppedMpsIsAppliedToSkiRunMovingTime() {
+        val s = SkiTracker(stoppedMps = 5.0)
+        leg(120, 1300.0, 1000.0, 3.0).forEach(s::add)
+        s.finish()
+        assertEquals(0L, s.runs.single().movingMs)
+    }
 }

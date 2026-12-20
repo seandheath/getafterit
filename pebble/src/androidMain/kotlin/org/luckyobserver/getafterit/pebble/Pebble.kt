@@ -20,6 +20,8 @@ import androidx.compose.runtime.setValue
 import io.rebble.pebblekit2.client.DefaultPebbleInfoRetriever
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.plus
+import org.luckyobserver.getafterit.Alerts
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
@@ -32,7 +34,7 @@ import org.luckyobserver.getafterit.settings.Settings
 /** The Pebble watch, running the Get After It watch app, as a peripheral of [host]. */
 class Pebble(private val context: Context, private val host: PeripheralHost) : Peripheral {
 
-    private val scope = MainScope()
+    private val scope = MainScope() + Alerts.handler
     // Answers only while the app is in the foreground, which is when the screens ask.
     private val infoRetriever by lazy { DefaultPebbleInfoRetriever(context) }
 

@@ -17,7 +17,7 @@ fun rad(deg: Double) = deg * PI / 180
 fun haversine(a: LatLon, b: LatLon): Double {
     val dLat = rad(b.lat - a.lat)
     val dLon = rad(b.lon - a.lon)
-    val h = sin(dLat / 2) * sin(dLat / 2) +
-        cos(rad(a.lat)) * cos(rad(b.lat)) * sin(dLon / 2) * sin(dLon / 2)
+    val h = (sin(dLat / 2) * sin(dLat / 2) +
+        cos(rad(a.lat)) * cos(rad(b.lat)) * sin(dLon / 2) * sin(dLon / 2)).coerceIn(0.0, 1.0)
     return 2 * EARTH_RADIUS_M * asin(sqrt(h))
 }

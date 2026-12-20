@@ -63,12 +63,13 @@ class TrackStats(private val climbStepM: Double, val stoppedMps: Double) {
     val moving get() = anchor != null && lastStepMoving
 
     /** The moving time at [nowMs], the step under way counted as [moving] says. */
-    fun movingMsAt(nowMs: Long): Long = movingMs + if (moving) nowMs - anchor!!.timeMs else 0
+    fun movingMsAt(nowMs: Long): Long = movingMs + if (moving) (nowMs - anchor!!.timeMs).coerceAtLeast(0) else 0
 
     /** After a pause: nothing between the last point and the next one counts. */
     fun newSegment() {
         anchor = null
         level = null
+        lastStepMoving = true
     }
 
     fun add(p: TrackPoint) {
@@ -77,15 +78,17 @@ class TrackStats(private val climbStepM: Double, val stoppedMps: Double) {
         if (here != null && from == null) {
             anchor = p
         } else if (here != null && from != null) {
-            val m = haversine(from.position!!, here)
-            if (m >= MIN_STEP_M) {
-                val ms = p.timeMs - from.timeMs
-                lastStepMoving = m * 1000 >= stoppedMps * ms
-                if (lastStepMoving) {
-                    distM += m
-                    movingMs += ms
+            val ms = p.timeMs - from.timeMs
+            if (ms >= 0) {
+                val m = haversine(from.position!!, here)
+                if (m >= MIN_STEP_M) {
+                    lastStepMoving = m * 1000 >= stoppedMps * ms
+                    if (lastStepMoving) {
+                        distM += m
+                        movingMs += ms
+                    }
+                    anchor = p
                 }
-                anchor = p
             }
         }
 

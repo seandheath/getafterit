@@ -46,9 +46,10 @@ class HeartRateStrap(private val context: Context, private val onBpm: (Int) -> U
 
     private var gatt: BluetoothGatt? = null
 
+    @Synchronized
     fun start(address: String) {
         if (gatt != null) return
-        val adapter = context.getSystemService(BluetoothManager::class.java).adapter
+        val adapter = context.getSystemService(BluetoothManager::class.java).adapter ?: throw IllegalStateException("no Bluetooth adapter")
         // autoConnect: Android reconnects by itself when the strap comes back
         // into range or is put on again.
         // getRemoteDevice only accepts upper case; Android 13+ hands associations out in lower case.
@@ -57,6 +58,7 @@ class HeartRateStrap(private val context: Context, private val onBpm: (Int) -> U
         Log.d(TAG, "connecting to strap $address")
     }
 
+    @Synchronized
     fun stop() {
         gatt?.close()
         gatt = null
@@ -69,6 +71,10 @@ class HeartRateStrap(private val context: Context, private val onBpm: (Int) -> U
         }
 
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                Log.w(TAG, "service discovery failed (status $status)")
+                return
+            }
             val measurement = gatt.getService(HEART_RATE_SERVICE)?.getCharacteristic(HEART_RATE_MEASUREMENT)
             if (measurement == null) {
                 Log.w(TAG, "device has no Heart Rate Measurement characteristic")
@@ -76,6 +82,10 @@ class HeartRateStrap(private val context: Context, private val onBpm: (Int) -> U
             }
             gatt.setCharacteristicNotification(measurement, true)
             val cccd = measurement.getDescriptor(CLIENT_CONFIG)
+            if (cccd == null) {
+                Log.w(TAG, "Heart Rate Measurement characteristic has no CCCD")
+                return
+            }
             val enable = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
             if (Build.VERSION.SDK_INT >= 33) {
                 gatt.writeDescriptor(cccd, enable)
@@ -98,7 +108,7 @@ class HeartRateStrap(private val context: Context, private val onBpm: (Int) -> U
         override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
             if (Build.VERSION.SDK_INT >= 33) return
             @Suppress("DEPRECATION")
-            HeartRateMeasurement.parse(characteristic.value)?.let(onBpm)
+            characteristic.value?.let(HeartRateMeasurement::parse)?.let(onBpm)
         }
     }
 

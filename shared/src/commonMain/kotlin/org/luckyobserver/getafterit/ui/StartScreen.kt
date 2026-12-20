@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
 import org.jetbrains.compose.resources.DrawableResource
@@ -27,10 +26,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
@@ -81,7 +80,7 @@ import org.luckyobserver.getafterit.settings.Kind
  * Before an activity: peripherals' status, which activity (those on the watch), its route when it has GPS, and a big Start.
  * [followRoute] says whether the loaded [course] is followed or the activity just records its trail.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun StartScreen(
     activities: List<Activity>,
@@ -116,7 +115,8 @@ fun StartScreen(
     onImportRoute: () -> Unit,
     onRenameRoute: (String, String) -> Unit,
     onDeleteRoute: (String) -> Unit,
-    onStart: () -> Unit,
+    /** Opens the recording screen, set up and waiting for Start. */
+    onReady: () -> Unit,
     map: MapSlot,
     modifier: Modifier = Modifier,
 ) {
@@ -126,22 +126,20 @@ fun StartScreen(
     var renaming by remember { mutableStateOf<String?>(null) }
     var choosingLaps by remember { mutableStateOf(false) }
     var choosingTimer by remember { mutableStateOf(false) }
+    val color = Color(picked.color)
 
     Column(modifier.fillMaxSize()) {
         Column(
             verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.weight(1f).padding(16.dp),
         ) {
-            // The peripherals' status and the GPS's share a row, half each; either alone fills it.
-            if (peripherals.isNotEmpty() || usesGps) Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                for (p in peripherals) StatusBanner(
-                    Res.drawable.ic_watch, p.headline, p.detail,
-                    // The same green and red as an activity map's start and finish dots.
-                    if (p.working) Status.WORKING.color else Status.BROKEN.color, searching = false,
-                    Modifier.weight(1f),
-                )
-                if (usesGps) gpsShown(gps, miles).let { StatusBanner(Res.drawable.ic_gps, it.headline, it.detail, it.color, it.searching, Modifier.weight(1f)) }
+            if (peripherals.isNotEmpty() || usesGps) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // The same green and red as an activity map's start and finish dots.
+                for (p in peripherals) StatusPill(Res.drawable.ic_watch, p.headline, if (p.working) Status.WORKING.color else Status.BROKEN.color, searching = false)
+                if (usesGps) gpsShown(gps, miles).let { StatusPill(Res.drawable.ic_gps, listOfNotNull(it.headline, it.detail).joinToString(" · "), it.color, it.searching) }
             }
+            // What to do about a peripheral that isn't working is too long for its pill.
+            for (p in peripherals) if (!p.working && p.detail != null) Text(p.detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
 
             if (backupError != null) ListItem(
                 headlineContent = { Text("Backup isn't working") },
@@ -170,17 +168,30 @@ fun StartScreen(
             )
 
             var choosing by remember { mutableStateOf(false) }
-            ExposedDropdownMenuBox(expanded = choosing, onExpandedChange = { choosing = it }) {
-                OutlinedTextField(
-                    value = picked.name,
-                    onValueChange = {},
-                    readOnly = true,
-                    label = { Text("Activity") },
-                    leadingIcon = { ColorDot(picked.color) },
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(choosing) },
-                    modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
-                )
-                ExposedDropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
+            val route = course?.takeIf { followRoute && followsRoutes }
+            // Tinted with the activity's colour, the text the theme's own, so any colour reads; a bar of the full colour down its side.
+            Box {
+                Row(
+                    Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(MaterialTheme.shapes.extraLarge)
+                        .background(color.copy(alpha = 0.14f)).clickable { choosing = true },
+                ) {
+                    Box(Modifier.width(10.dp).fillMaxHeight().background(color))
+                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(picked.name, style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold), modifier = Modifier.weight(1f))
+                            Text("Change", style = MaterialTheme.typography.labelLarge)
+                            Icon(painterResource(Res.drawable.ic_chevron_right), null)
+                        }
+                        if (followsRoutes) {
+                            CardSetting(Res.drawable.ic_route, route?.let { "${it.name} · ${lapsText(it.course.totalM, routeLaps, miles)}" } ?: "No route · records your trail") { picking = true }
+                            if (route != null && route.course.closed) CardSetting(
+                                Res.drawable.ic_repeat, when (routeLaps) { null -> "Repeat until you stop"; 1 -> "Once"; else -> "$routeLaps laps" },
+                            ) { choosingLaps = true }
+                        }
+                        if (!usesGps) CardSetting(Res.drawable.ic_timer, timer?.let(::timerText) ?: "No timer · records heart rate and where you start") { choosingTimer = true }
+                    }
+                }
+                DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
                     activities.forEach { a ->
                         DropdownMenuItem(
                             text = { Text(a.name) },
@@ -193,46 +204,15 @@ fun StartScreen(
                     }
                 }
             }
-
-            if (followsRoutes) {
-                val route = course?.takeIf { followRoute }
-                ListItem(
-                    overlineContent = { Text("Route") },
-                    headlineContent = { Text(route?.name ?: "No route") },
-                    supportingContent = { Text(route?.let { lapsText(it.course.totalM, routeLaps, miles) } ?: "Records your trail") },
-                    leadingContent = { Icon(painterResource(Res.drawable.ic_route), null) },
-                    trailingContent = { Icon(painterResource(Res.drawable.ic_chevron_right), null) },
-                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    modifier = Modifier.clip(MaterialTheme.shapes.large).clickable { picking = true },
-                )
-                if (route != null && route.course.closed) {
-                    ListItem(
-                        overlineContent = { Text("Laps") },
-                        headlineContent = { Text(when (routeLaps) { null -> "Repeat until you stop"; 1 -> "Once"; else -> "$routeLaps laps" }) },
-                        leadingContent = { Icon(painterResource(Res.drawable.ic_repeat), null) },
-                        trailingContent = { Icon(painterResource(Res.drawable.ic_chevron_right), null) },
-                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                        modifier = Modifier.clip(MaterialTheme.shapes.large).clickable { choosingLaps = true },
-                    )
-                }
-                courseError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            }
+            if (followsRoutes) courseError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
             if (!usesGps) {
-                ListItem(
-                    overlineContent = { Text("Timer") },
-                    headlineContent = { Text(timer?.let(::timerText) ?: "No timer") },
-                    supportingContent = { Text(timer?.mode?.label ?: "Records your heart rate over time and the place you start") },
-                    leadingContent = { Icon(painterResource(Res.drawable.ic_timer), null) },
-                    trailingContent = { Icon(painterResource(Res.drawable.ic_chevron_right), null) },
-                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    modifier = Modifier.clip(MaterialTheme.shapes.large).clickable { choosingTimer = true },
-                )
+                timer?.let { TimerPreview(it, color, Modifier.padding(top = 8.dp)) }
             } else {
                 // The map takes the room the rest leaves, so the screen fits any phone without scrolling.
                 Box(Modifier.weight(1f)) {
-                    map(course?.takeIf { followRoute && followsRoutes }, emptyList(), Modifier.fillMaxSize().clip(MaterialTheme.shapes.large))
-                    if (followRoute && followsRoutes && course?.course?.closed == true && routeLaps != 1) {
+                    map(route, emptyList(), Modifier.fillMaxSize().clip(MaterialTheme.shapes.large))
+                    if (route != null && route.course.closed && routeLaps != 1) {
                         Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.padding(12.dp)) {
                             Text(routeLaps?.let { "× $it" } ?: "Repeat", style = MaterialTheme.typography.labelLarge,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
@@ -242,14 +222,13 @@ fun StartScreen(
             }
         }
 
-        val color = Color(picked.color)
         Button(
-            onClick = onStart,
+            onClick = onReady,
             // Black or white, whichever contrasts more: at relative luminance 0.179 both give the same WCAG ratio.
             colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = if (color.luminance() > 0.179f) Color.Black else Color.White),
             modifier = Modifier.padding(16.dp).fillMaxWidth().height(64.dp),
         ) {
-            Text("Start", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.sp))
+            Text("Get ready", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.sp))
         }
     }
 
@@ -338,15 +317,39 @@ fun timerText(timer: WorkoutTimer): String = when (timer.mode) {
     TimerMode.WINDOW -> "${timer.rounds} rounds of ${formatDuration(timer.workS.toLong())}"
 }
 
-/** Seconds from "1:30" or "90"; null for anything else, or none. */
-private fun parseDuration(text: String): Int? {
-    val parts = text.trim().split(":").map { it.toIntOrNull() ?: return null }
-    val s = when (parts.size) {
-        1 -> parts[0]
-        2 -> if (parts[1] < 60) parts[0] * 60 + parts[1] else return null
-        else -> return null
+/** Seconds from hours, minutes and seconds as typed, blanks counting as 0; null when minutes or seconds pass 59, or for none. */
+internal fun durationS(hms: List<String>): Int? {
+    val (h, m, s) = hms.map { it.toIntOrNull() ?: 0 }
+    if (m > 59 || s > 59) return null
+    return (h * 3600 + m * 60 + s).takeIf { it > 0 }
+}
+
+/** [seconds] as hours, minutes and seconds to type over, leaving zeros blank. */
+private fun hms(seconds: Int?): List<String> {
+    val s = seconds ?: 0
+    return listOf(s / 3600, s / 60 % 60, s % 60).map { if (it == 0) "" else "$it" }
+}
+
+/** A duration in separate hours, minutes and seconds boxes, as many Android number keyboards have no colon for "1:30". */
+@Composable
+private fun DurationFields(label: String, value: List<String>, hint: String?, onChange: (List<String>) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Text(label, style = MaterialTheme.typography.labelLarge)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("h", "min", "s").forEachIndexed { i, unit ->
+                OutlinedTextField(
+                    value = value[i],
+                    onValueChange = { typed -> onChange(value.toMutableList().apply { set(i, typed.filter(Char::isDigit).take(2)) }) },
+                    label = { Text(unit) },
+                    isError = i > 0 && (value[i].toIntOrNull() ?: 0) > 59,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        hint?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
-    return s.takeIf { it > 0 }
 }
 
 /** No timer, or one of the [TimerMode]s with its numbers. */
@@ -354,20 +357,19 @@ private fun parseDuration(text: String): Int? {
 @Composable
 private fun TimerSheet(timer: WorkoutTimer?, onDismiss: () -> Unit, onPick: (WorkoutTimer?) -> Unit) {
     var mode by remember { mutableStateOf(timer?.mode) }
-    fun text(s: Int?) = s?.takeIf { it > 0 }?.let { formatDuration(it.toLong()) } ?: ""
     var rounds by remember { mutableStateOf(timer?.rounds?.takeIf { it > 0 }?.toString() ?: "") }
-    var work by remember { mutableStateOf(text(timer?.workS)) }
-    var rest by remember { mutableStateOf(text(timer?.restS)) }
-    var cap by remember { mutableStateOf(text(timer?.capS)) }
+    var work by remember { mutableStateOf(hms(timer?.workS)) }
+    var rest by remember { mutableStateOf(hms(timer?.restS)) }
+    var cap by remember { mutableStateOf(hms(timer?.capS)) }
     val roundCount = rounds.toIntOrNull()?.takeIf { it > 0 }
     val picked = when (mode) {
         null -> null
-        TimerMode.COUNTER -> if (cap.isBlank()) WorkoutTimer(TimerMode.COUNTER) else parseDuration(cap)?.let { WorkoutTimer(TimerMode.COUNTER, capS = it) }
+        TimerMode.COUNTER -> if (cap.all(String::isEmpty)) WorkoutTimer(TimerMode.COUNTER) else durationS(cap)?.let { WorkoutTimer(TimerMode.COUNTER, capS = it) }
         TimerMode.COUNTDOWN -> roundCount?.let { WorkoutTimer(TimerMode.COUNTDOWN, it) }
         TimerMode.INTERVALS -> roundCount?.let { n ->
-            parseDuration(work)?.let { w -> parseDuration(rest)?.let { r -> WorkoutTimer(TimerMode.INTERVALS, n, w, r) } }
+            durationS(work)?.let { w -> durationS(rest)?.let { r -> WorkoutTimer(TimerMode.INTERVALS, n, w, r) } }
         }
-        TimerMode.WINDOW -> roundCount?.let { n -> parseDuration(work)?.let { w -> WorkoutTimer(TimerMode.WINDOW, n, w) } }
+        TimerMode.WINDOW -> roundCount?.let { n -> durationS(work)?.let { w -> WorkoutTimer(TimerMode.WINDOW, n, w) } }
     }
     @Composable
     fun field(label: String, value: String, supporting: String, onChange: (String) -> Unit) = OutlinedTextField(
@@ -401,10 +403,10 @@ private fun TimerSheet(timer: WorkoutTimer?, onDismiss: () -> Unit, onPick: (Wor
                 field("Rounds", rounds, "1 or more") { rounds = it.filter(Char::isDigit) }
             }
             if (mode == TimerMode.INTERVALS || mode == TimerMode.WINDOW) {
-                field(if (mode == TimerMode.WINDOW) "Round time" else "Work", work, "Minutes:seconds, or seconds") { work = it }
+                DurationFields(if (mode == TimerMode.WINDOW) "Round time" else "Work", work, null) { work = it }
             }
-            if (mode == TimerMode.INTERVALS) field("Rest", rest, "Minutes:seconds, or seconds") { rest = it }
-            if (mode == TimerMode.COUNTER) field("Time cap", cap, "Minutes:seconds, or blank for none") { cap = it }
+            if (mode == TimerMode.INTERVALS) DurationFields("Rest", rest, null) { rest = it }
+            if (mode == TimerMode.COUNTER) DurationFields("Time cap", cap, "Blank for none") { cap = it }
             Button(
                 onClick = { onPick(picked) },
                 enabled = mode == null || picked != null,
@@ -462,19 +464,58 @@ private fun LapsSheet(laps: Int?, auto: Boolean, onAuto: (Boolean) -> Unit, onDi
     }
 }
 
-/** A status in its color, with an icon that pulses while [searching]; dark text on the GPS's yellow, white on the rest. */
+/** A status as a dot in its color, which pulses while [searching], with its icon and text. */
 @Composable
-private fun StatusBanner(icon: DrawableResource, headline: String, detail: String?, color: Color, searching: Boolean, modifier: Modifier) {
-    val text = if (color.luminance() > 0.5f) Color.Black else Color.White
+private fun StatusPill(icon: DrawableResource, text: String, color: Color, searching: Boolean) {
     Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.fillMaxHeight().clip(MaterialTheme.shapes.large).background(color).padding(12.dp),
+        Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(painterResource(icon), null, tint = text, modifier = Modifier.pulsing(searching))
-        Spacer(Modifier.width(12.dp))
-        Column {
-            Text(headline, style = MaterialTheme.typography.titleSmall, color = text)
-            detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = text) }
+        Box(Modifier.size(8.dp).pulsing(searching).clip(CircleShape).background(color))
+        Icon(painterResource(icon), null, Modifier.size(18.dp))
+        Text(text, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+/** A setting of the activity, on its card. */
+@Composable
+private fun CardSetting(icon: DrawableResource, text: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.surface).clickable(onClick = onClick).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(painterResource(icon), null)
+        Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Icon(painterResource(Res.drawable.ic_chevron_right), null)
+    }
+}
+
+/**
+ * The workout [timer] at a glance, in [color]: how long it takes, or its rounds or cap, and its rounds as blocks, an
+ * interval's work and rest to scale.
+ */
+@Composable
+private fun TimerPreview(timer: WorkoutTimer, color: Color, modifier: Modifier) {
+    val (big, small) = when (timer.mode) {
+        TimerMode.INTERVALS -> formatDuration((timer.rounds * timer.workS + (timer.rounds - 1) * timer.restS).toLong()) to "total"
+        TimerMode.WINDOW -> formatDuration((timer.rounds * timer.workS).toLong()) to "total"
+        TimerMode.COUNTDOWN -> "${timer.rounds}" to "rounds"
+        TimerMode.COUNTER -> (timer.capS ?: return).let { formatDuration(it.toLong()) to "cap" }
+    }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(big, style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.Bold))
+            Text("  $small", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 8.dp))
+        }
+        if (timer.mode != TimerMode.COUNTER) Row(Modifier.fillMaxWidth().height(40.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            val workW = if (timer.mode == TimerMode.INTERVALS) timer.workS.toFloat() else 1f
+            repeat(timer.rounds) { i ->
+                Box(Modifier.weight(workW).fillMaxHeight().clip(MaterialTheme.shapes.extraSmall).background(color))
+                if (timer.mode == TimerMode.INTERVALS && timer.restS > 0 && i < timer.rounds - 1) {
+                    Box(Modifier.weight(timer.restS.toFloat()).fillMaxHeight().clip(MaterialTheme.shapes.extraSmall).background(color.copy(alpha = 0.25f)))
+                }
+            }
         }
     }
 }

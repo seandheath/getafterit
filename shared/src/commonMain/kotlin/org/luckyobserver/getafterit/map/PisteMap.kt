@@ -90,8 +90,9 @@ class PisteMap(private val dir: Path, private val onSaved: (Path) -> Unit, priva
 
     private var maps: List<TrailMap>? = null
     // A trail map can cover the world, too much to hold at once: only the runs and lifts of the few regions
-    // (tiles at REGION_Z, or the tile itself when zoomed out further) drawn last are kept, keyed by zoom, x and y.
-    private val loaded = HashMap<Triple<Int, Int, Int>, List<PisteLine>>()
+    // (tiles at REGION_Z, or the tile itself when zoomed out further) drawn last are kept, keyed by zoom, x and y,
+    // along with the pad they were loaded with so a wider pad reloads instead of returning truncated lines.
+    private val loaded = HashMap<Triple<Int, Int, Int>, Pair<Double, List<PisteLine>>>()
     private val indexes = HashMap<Path, Index>()
     private var loadedVersion = -1
 
@@ -128,6 +129,7 @@ class PisteMap(private val dir: Path, private val onSaved: (Path) -> Unit, priva
         val target = file(name)
         val buckets = (0 until BUCKETS).map { Path("$target.$it.part") }
         val body = Path("$target.part")
+        val new = Path("$target.new")
         var bounds: Bounds? = null
         try {
             val sinks = buckets.map { SystemFileSystem.sink(it).buffered() }
@@ -164,13 +166,13 @@ class PisteMap(private val dir: Path, private val onSaved: (Path) -> Unit, priva
                 }
             }
             // The header comes first so listing reads only the top of each file; it's known only at the end.
-            val new = Path("$target.new")
             SystemFileSystem.sink(new).buffered().use { out ->
                 out.writeString("$name\n$bounds\n${index.joinToString(" ")}\n")
                 SystemFileSystem.source(body).buffered().use { it.transferTo(out) }
             }
             SystemFileSystem.atomicMove(new, target)
         } finally {
+            new.delete()
             body.delete()
             buckets.forEach { it.delete() }
         }
@@ -187,17 +189,22 @@ class PisteMap(private val dir: Path, private val onSaved: (Path) -> Unit, priva
     }
 
     fun rename(from: String, to: String) = synchronized(this) {
+        if (from == to) return@synchronized
         val old = all().first { it.name == from }.file
         val new = file(to)
         val tmp = Path("$new.new")
-        SystemFileSystem.sink(tmp).buffered().use { out ->
-            out.writeString("$to\n")
-            old.useLines { rows -> rows.drop(1).forEach { out.writeString("$it\n") } }
+        try {
+            SystemFileSystem.sink(tmp).buffered().use { out ->
+                out.writeString("$to\n")
+                old.useLines { rows -> rows.drop(1).forEach { out.writeString("$it\n") } }
+            }
+            SystemFileSystem.atomicMove(tmp, new)
+        } finally {
+            tmp.delete()
         }
-        SystemFileSystem.atomicMove(tmp, new)
         if (new != old) old.delete()  // names differing only in characters a file name can't hold share a file
         changed()
-        onDeleted(old.name)
+        if (new != old) onDeleted(old.name)
         onSaved(new)
     }
 
@@ -217,10 +224,17 @@ class PisteMap(private val dir: Path, private val onSaved: (Path) -> Unit, priva
         val rz = minOf(z, REGION_Z)
         val region = TileXY(x shr (z - rz), y shr (z - rz))
         val maps = all()
-        if (loaded.size >= REGIONS) loaded.clear()
-        loaded.getOrPut(Triple(rz, region.x, region.y)) {
-            maps.filter { it.bounds.touches(rz, region.x, region.y, pad) }.flatMap { map -> read(map, rz, region, pad) }
-        }.filter { it.bounds.touches(z, x, y, pad) }
+        val key = Triple(rz, region.x, region.y)
+        val cached = loaded[key]
+        val lines = if (cached != null && cached.first >= pad) {
+            cached.second
+        } else {
+            if (loaded.size >= REGIONS && key !in loaded) loaded.clear()
+            maps.filter { it.bounds.touches(rz, region.x, region.y, pad) }
+                .flatMap { map -> read(map, rz, region, pad) }
+                .also { loaded[key] = pad to it }
+        }
+        lines.filter { it.bounds.touches(z, x, y, pad) }
     }
 
     /** [map]'s runs and lifts that reach tile [region] at zoom [rz] or come within [pad] pixels of it. */

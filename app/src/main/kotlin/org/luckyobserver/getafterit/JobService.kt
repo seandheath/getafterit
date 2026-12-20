@@ -43,6 +43,10 @@ class JobService : Service() {
         return START_NOT_STICKY
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopSelf(startId)
+    }
+
     private companion object {
         const val CHANNEL_ID = "org.luckyobserver.getafterit.jobs"
         const val NOTIF_ID = 1002

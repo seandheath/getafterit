@@ -22,6 +22,11 @@ class BaroFilter {
         altitudeM = altitudeM?.let { it + SMOOTHING * (median - it) } ?: median
     }
 
+    fun reset() = synchronized(this) {
+        recent.clear()
+        altitudeM = null
+    }
+
     private companion object {
         const val MEDIAN_OF = 5
         const val SMOOTHING = 0.05

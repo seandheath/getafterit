@@ -103,4 +103,17 @@ class TrackStatsTest {
         assertEquals(2000L, t.movingMs)
         assertEquals(0.0, t.gainM, 0.0)
     }
+
+    @Test fun newSegmentResetsStoppedStateAndNegativeDtIsIgnored() {
+        val t = TrackStats(3.0, PaceFilter.STOPPED_MPS)
+        t.add(point(0, 0.0, 3.0))
+        t.add(point(100, 10.0, 0.1))  // stopped step (0.1 m/s < 0.5)
+        assertEquals(false, t.moving)
+        t.newSegment()
+        t.add(point(200, 10.0, 3.0))
+        assertEquals(true, t.moving)
+        assertEquals(0L, t.movingMsAt(190_000))  // earlier than anchor does not go negative
+        t.add(point(195, 25.0, 3.0))  // out-of-order point ignored
+        assertEquals(0L, t.movingMs)
+    }
 }

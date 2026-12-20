@@ -3,6 +3,7 @@ package org.luckyobserver.getafterit.metrics
 import org.luckyobserver.getafterit.settings.Kind
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class BestEffortsTest {
 
@@ -36,12 +37,12 @@ class BestEffortsTest {
     @Test fun theRecordsAnActivitySetAreWhereItBeatEveryEarlierOne() {
         val earlier = listOf(summary("a").copy(distM = 5000.0, bestDistances = mapOf(5000 to 1_500_000L), farthestM = mapOf(20 to 3900.0)))
         val run = summary("b").copy(distM = 4000.0, bestDistances = mapOf(1000 to 270_000L, 5000 to 1_450_000L), farthestM = mapOf(20 to 4100.0))
-        val set = recordsSet(run, earlier, Kind.GPS, EffortSet.RUN)
+        val set = recordsSet(run, earlier, Kind.GPS, RUN_EFFORTS)
         // Not the 1 km, which nothing earlier ran, nor the distance, which is shorter.
         assertEquals(listOf(SetRecord(RecordOf.DISTANCE_TIME, 5000, 1_450_000.0), SetRecord(RecordOf.FARTHEST, 20, 4100.0)), set)
-        assertEquals(emptyList(), recordsSet(run, emptyList(), Kind.GPS, EffortSet.RUN))
-        // A walk's set has the 5 km, and no farthest in a time.
-        assertEquals(listOf(SetRecord(RecordOf.DISTANCE_TIME, 5000, 1_450_000.0)), recordsSet(run, earlier, Kind.GPS, EffortSet.WALK))
+        assertEquals(emptyList(), recordsSet(run, emptyList(), Kind.GPS, RUN_EFFORTS))
+        // Climbs alone: no distance, and no farthest in a time.
+        assertEquals(emptyList(), recordsSet(run, earlier, Kind.GPS, HIKE_EFFORTS))
     }
 
     // 5 min flat at 100 bpm, 20 min up at 0.5 m/s and 150 bpm, then 10 min down at 110 bpm.
@@ -49,7 +50,7 @@ class BestEffortsTest {
         val ele = List(300) { 100.0 } + List(1200) { 100.0 + it * 0.5 } + List(600) { 700.0 - it * 0.5 }
         val hr = List(300) { 100 } + List(1200) { 150 } + List(600) { 110 }
         val points = ele.indices.map { TrackPoint(it * 1000L, 44.0 + it * 0.00001, -70.0, 1.0, ele[it], hr[it]) }
-        val s = summarize("h.gpx", Track("h", "Hike", listOf(points)), listOf(100, 120, 140, 160, 180), PaceFilter.STOPPED_MPS)
+        val s = summarize("h.gpx", Track("h", "Hike", listOf(points)), listOf(100, 120, 140, 160, 180), PaceFilter.STOPPED_MPS, STANDARD_EFFORTS)
         assertEquals(1800.0, s.bestClimbRateMh!!, 30.0)
         assertEquals(150, s.climbingHr)
     }
@@ -60,6 +61,23 @@ class BestEffortsTest {
         assertEquals(listOf("b", "a"), ranked(runs, 5000, 2) { it.bestDistances }.map { it.first.file })
     }
 
+    @Test fun nonMonotonicTimestampsDoNotCrashFastestOrFarthest() {
+        val skewed = listOf(0.0 to 0L, 500.0 to 60_000L, 1000.0 to 120_000L, 1200.0 to 30_000L, 1500.0 to 180_000L)
+        assertEquals(120_000L, fastest(skewed, listOf(1000))[1000])
+        assertEquals(500.0, farthest(skewed, listOf(1))[1]!!, 1.0)
+    }
+
+    @Test fun gradeAdjustedPaceIsTheSpeedOnTheFlatAndFasterUphill() {
+        // Ten minutes north at 3 m/s and 130 bpm (zone 2 of these zones), flat or climbing 5 m in every 100.
+        fun gap(rise: Double) = summarize("a.gpx", Track("a", "Run", listOf((0..600).map {
+            TrackPoint(it * 1000L, 44.0 + it * 3 / 111_195.0, -70.0, 3.0, 100.0 + it * 3 * rise, 130)
+        })), listOf(100, 120, 140, 160, 180), PaceFilter.STOPPED_MPS, STANDARD_EFFORTS).gapMps
+        val flat = gap(0.0)
+        assertEquals(3.0, flat[1]!!, 0.01)
+        assertEquals(listOf(null, null, null, null), flat.filterIndexed { z, _ -> z != 1 })
+        assertTrue(gap(0.05)[1]!! > 3.5, "uphill counts for more")
+    }
+
     private fun summary(file: String) =
-        RunSummary(file, file, "Run", 0, 0, 0, 0.0, 0.0, 0.0, null, null, null, 0, 0.0, 0.0, 0.0, 0, 0, null, 0.0, null, null, 0, 0.0, 0.0, emptyMap(), emptyMap(), emptyList(), emptyList(), PaceFilter.STOPPED_MPS, null, null, null, emptyMap(), emptyMap(), null, null, "", null)
+        RunSummary(file, file, "Run", 0, 0, 0, 0.0, 0.0, 0.0, null, null, null, 0, 0.0, 0.0, 0.0, 0, 0, null, 0.0, null, null, 0, 0.0, 0.0, emptyMap(), emptyMap(), emptyList(), emptyList(), PaceFilter.STOPPED_MPS, null, emptyMap(), null, null, "", null, 0, efforts = STANDARD_EFFORTS)
 }

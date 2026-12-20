@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.material3.SnackbarHostState
@@ -73,6 +74,7 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.rememberDatePickerState
 import org.luckyobserver.getafterit.settings.HR_ZONES
+import org.luckyobserver.getafterit.settings.BOOKMARK_NOTE_S
 import org.luckyobserver.getafterit.settings.MAF_ADJUSTMENTS
 import org.luckyobserver.getafterit.settings.STOP_HOLD_MS
 import org.luckyobserver.getafterit.settings.ZoneMethod
@@ -92,7 +94,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import org.luckyobserver.getafterit.metrics.EffortSet
+import org.luckyobserver.getafterit.metrics.Efforts
+import org.luckyobserver.getafterit.metrics.STANDARD_EFFORTS
 import org.luckyobserver.getafterit.metrics.PaceFilter
 import org.luckyobserver.getafterit.settings.ACTIVITY_PALETTE
 import org.luckyobserver.getafterit.settings.Activity
@@ -100,7 +103,22 @@ import org.luckyobserver.getafterit.settings.PhoneStat
 import org.luckyobserver.getafterit.settings.SummaryStat
 import org.luckyobserver.getafterit.settings.defaultSummary
 import org.luckyobserver.getafterit.settings.defaultPhoneScreens
+import org.luckyobserver.getafterit.settings.PhoneScreen
+import org.luckyobserver.getafterit.settings.RouteShow
+import org.luckyobserver.getafterit.settings.ActivitySection
+import org.luckyobserver.getafterit.settings.StatsSection
+import org.luckyobserver.getafterit.settings.STARTER_ACTIVITIES
+import org.luckyobserver.getafterit.settings.PHONE_SCREEN_STATS
 import org.luckyobserver.getafterit.resources.ic_more_vert
+import org.luckyobserver.getafterit.resources.ic_favorite
+import org.luckyobserver.getafterit.resources.ic_history
+import org.luckyobserver.getafterit.resources.ic_landscape
+import org.luckyobserver.getafterit.resources.ic_play_circle
+import org.luckyobserver.getafterit.resources.ic_settings
+import org.luckyobserver.getafterit.resources.ic_stats
+import org.luckyobserver.getafterit.resources.ic_watch
+import org.jetbrains.compose.resources.DrawableResource
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.DropdownMenu
@@ -114,6 +132,7 @@ import org.luckyobserver.getafterit.settings.TILES_OFFLINE
 import org.luckyobserver.getafterit.settings.TILE_SOURCE_NAMES
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+import org.luckyobserver.getafterit.Alerts
 
 
 /** An imported file: its name, size and when it was imported. */
@@ -146,6 +165,8 @@ class BackupState(
     /** Picks a folder to restore from. */
     val onRestore: () -> Unit,
     val onAnswer: (Boolean) -> Unit,
+    /** Clears the error, when it's one the user may dismiss. */
+    val onDismissError: (() -> Unit)?,
 )
 
 /** The paired chest strap and the actions that change it. */
@@ -191,23 +212,23 @@ fun SettingsScreen(
     strap: StrapState,
     peripherals: List<PeripheralView>,
     updateStatus: String,
+    snackbar: SnackbarHostState,
     onChange: (Settings) -> Unit,
     onBack: () -> Unit,
 ) {
     // Keyed on the saved settings so a restore shows; they equal [s] after each edit is saved.
     var s by remember(initial) { mutableStateOf(initial) }
+    var topic by rememberSaveable { mutableStateOf<String?>(null) }  // the title of the topic whose page is open
     var page by rememberSaveable { mutableStateOf<String?>(null) }  // the id of the activity whose page is open
     var unsaved by rememberSaveable { mutableStateOf<String?>(null) }  // a just-added activity, until Save or Discard
     var discarding by remember { mutableStateOf(false) }
-    val snackbar = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
-    var hiddenPistes by remember { mutableStateOf(setOf<String>()) }  // deleted trail maps, until Undo times out
-    val deletePistes: (String) -> Unit = { name ->
-        hiddenPistes = hiddenPistes + name
-        scope.launch {
-            val undo = snackbar.showSnackbar("Deleted $name", actionLabel = "Undo", duration = SnackbarDuration.Short)
-            if (undo != SnackbarResult.ActionPerformed) offline.onDeletePistes(name)
-            hiddenPistes = hiddenPistes - name
+    val scope = rememberCoroutineScope { Alerts.handler }
+    val openActivity = page?.let { id -> s.activities.firstOrNull { it.id == id } }
+    LaunchedEffect(page, openActivity) {
+        if (page != null && openActivity == null) {
+            page = null
+            unsaved = null
+            discarding = false
         }
     }
     val problem = s.problem()
@@ -217,33 +238,34 @@ fun SettingsScreen(
 
     val back = {
         when {
-            page != null && page == unsaved -> discarding = true
-            page != null -> page = null
+            openActivity != null && page == unsaved -> discarding = true
+            openActivity != null -> page = null
+            topic != null -> topic = null
             else -> onBack()
         }
     }
     val save: () -> Unit = {
-        val name = s.activities.first { it.id == unsaved }.name
+        val name = s.activities.firstOrNull { it.id == unsaved }?.name
         unsaved = null
         page = null
-        scope.launch { snackbar.showSnackbar("$name added") }
+        if (name != null) scope.launch { snackbar.showSnackbar("$name added") }
     }
-    // Each activity page opens at its top; the main list keeps its place for coming back.
+    // Each page opens at its top; the topic list keeps its place for coming back.
     val listScroll = rememberScrollState()
-    val pageScroll = rememberSaveable(page, saver = ScrollState.Saver) { ScrollState(0) }
+    val pageScroll = rememberSaveable(topic, page, saver = ScrollState.Saver) { ScrollState(0) }
     BackHandler(onBack = back)
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
-                title = { Text(page?.let { id -> s.activities.first { it.id == id }.name } ?: "Settings") },
+                title = { Text(openActivity?.name ?: topic ?: "Settings") },
                 navigationIcon = { IconButton(onClick = back) { Icon(painterResource(Res.drawable.ic_arrow_back), "Back") } },
-                actions = { if (page != null && page == unsaved) TextButton(onClick = save) { Text("Save") } },
+                actions = { if (openActivity != null && page == unsaved) TextButton(onClick = save) { Text("Save") } },
             )
         },
     ) { padding ->
-        Column(Modifier.padding(padding).verticalScroll(if (page == null) listScroll else pageScroll).padding(bottom = 16.dp)) {
+        Column(Modifier.padding(padding).verticalScroll(if (topic == null) listScroll else pageScroll).padding(bottom = 16.dp)) {
             problem?.let {
                 Text(
                     it,
@@ -253,40 +275,41 @@ fun SettingsScreen(
                         .clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.errorContainer).padding(16.dp),
                 )
             }
-            when (val id = page) {
-                null -> Overview(
-                    s, offline, hiddenPistes, deletePistes, backup, strap, peripherals, updateStatus, onEdit = { s = it },
+            when (openActivity) {
+                null -> if (topic == null) Overview(s, offline, backup, strap, peripherals) { topic = it }
+                else Topic(
+                    topic!!, s, offline, backup, strap, peripherals, updateStatus, onEdit = { s = it },
                     onOpenActivity = { page = it }, onAdded = { page = it; unsaved = it },
                 )
                 else -> ActivityPage(
-                    s.activities.first { it.id == id },
+                    openActivity,
                     s.miles,
                     canDelete = s.activities.size > 1,
                     onEdit = { a -> s = s.withActivity(a) },
                     onDelete = {
                         page = null
                         unsaved = null
-                        s = s.without(id)
+                        s = s.without(openActivity.id)
                     },
                 )
             }
-            if (page != null && page == unsaved) {
+            if (openActivity != null && page == unsaved) {
                 Button(onClick = save, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) { Text("Save") }
             }
         }
     }
-    if (discarding) {
-        val id = unsaved!!
+    val pendingDiscard = unsaved?.let { id -> s.activities.firstOrNull { it.id == id } }
+    if (discarding && pendingDiscard != null) {
         AlertDialog(
             onDismissRequest = { discarding = false },
             title = { Text("Discard new activity?") },
-            text = { Text("${s.activities.first { it.id == id }.name} won't be added.") },
+            text = { Text("${pendingDiscard.name} won't be added.") },
             confirmButton = {
                 TextButton(onClick = {
                     discarding = false
                     unsaved = null
                     page = null
-                    s = s.without(id)
+                    s = s.without(pendingDiscard.id)
                 }) { Text("Discard") }
             },
             dismissButton = { TextButton(onClick = { discarding = false }) { Text("Keep editing") } },
@@ -295,14 +318,127 @@ fun SettingsScreen(
 }
 
 /** The bookmark note dialog's countdowns on offer, in seconds; 0 waits. */
-private val BOOKMARK_NOTE_S = listOf(0, 3, 5, 10, 15)
 
+private const val GENERAL = "General"
+private const val ZONES = "Heart rate zones"
+private const val ACTIVITIES = "Activities"
+private const val STATS = "Stats sections"
+private const val STRAP = "Heart rate strap"
+private const val MAP = "Map"
+private const val BACKUP = "Backup"
+
+/** A row for each topic saying how it's set, the ones that can stop working with their status; a tap opens its page. */
 @Composable
 private fun Overview(
-    s: Settings, offline: OfflineMapState, hiddenPistes: Set<String>, deletePistes: (String) -> Unit, backup: BackupState, strap: StrapState, peripherals: List<PeripheralView>,
-    updateStatus: String, onEdit: (Settings) -> Unit, onOpenActivity: (String) -> Unit, onAdded: (String) -> Unit,
+    s: Settings, offline: OfflineMapState, backup: BackupState, strap: StrapState, peripherals: List<PeripheralView>, onOpen: (String) -> Unit,
 ) {
-    Group("General") {
+    val accent = MaterialTheme.colorScheme.primary
+    val today = Clock.System.todayIn(TimeZone.currentSystemDefault())
+    Group {
+        val week = formatDate(LocalDate(2026, 12, 6 + (s.weekStart ?: firstDayOfWeek().isoDayNumber)), "EEEE")
+        TopicRow(Res.drawable.ic_settings, accent, GENERAL,
+            "${if (s.miles) "Miles" else "Kilometres"} · ${if (s.clock24h) "24-hour" else "12-hour"} · weeks from $week", onOpen = onOpen)
+        val method = when (s.zoneMethod) {
+            ZoneMethod.AGE -> "From age"
+            ZoneMethod.PERCENT -> "% of max"
+            ZoneMethod.BPM -> "Fixed bpm"
+            ZoneMethod.MAF -> "MAF"
+        }
+        if (s.zonesFromAge && s.birthDate == null) {
+            TopicRow(Res.drawable.ic_favorite, Color(ZONE_COLORS[4]), ZONES, "$method · birth date not set", Status.BROKEN, onOpen = onOpen)
+        } else {
+            val max = s.maxHrOn(today)
+            TopicRow(Res.drawable.ic_favorite, Color(ZONE_COLORS[4]), ZONES, "$method · max $max bpm", onOpen = onOpen) {
+                ZoneBar(s.zoneStarts(today), max)
+            }
+        }
+        TopicRow(Res.drawable.ic_play_circle, accent, ACTIVITIES, "${s.activities.size} activities", onOpen = onOpen) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                s.activities.forEach { Box(Modifier.size(12.dp).clip(CircleShape).background(Color(it.color))) }
+            }
+        }
+        val all = StatsSection.entries.size
+        TopicRow(Res.drawable.ic_stats, accent, STATS,
+            if (s.statsSections.size == all) "All $all shown" else "${s.statsSections.size} of $all shown", onOpen = onOpen)
+    }
+    Group {
+        for (p in peripherals) {
+            val status = p.status
+            TopicRow(Res.drawable.ic_watch, accent, p.name, status?.headline ?: "Off",
+                status?.let { if (it.working) Status.WORKING else Status.BROKEN }, onOpen = onOpen)
+        }
+        val (strapText, strapStatus) = when {
+            !s.strapHr -> "Off" to null
+            strap.name == null -> "No strap paired" to Status.BROKEN
+            else -> strap.name to Status.WORKING
+        }
+        TopicRow(Res.drawable.ic_favorite, accent, STRAP, strapText, strapStatus, onOpen = onOpen)
+    }
+    Group {
+        val trails = when (offline.pistes.size) {
+            0 -> "no trail maps"
+            1 -> "1 trail map"
+            else -> "${offline.pistes.size} trail maps"
+        }
+        val noMap = s.tileSource == TILES_OFFLINE && offline.map == null
+        TopicRow(Res.drawable.ic_landscape, accent, MAP,
+            if (noMap) "No offline map file" else "${TILE_SOURCE_NAMES[s.tileSource]} · $trails", Status.BROKEN.takeIf { noMap }, onOpen = onOpen)
+        val (state, status) = backupStatus(backup)
+        TopicRow(Res.drawable.ic_history, accent, BACKUP, backup.folder?.let { "$state · $it" } ?: state, status, onOpen = onOpen)
+    }
+}
+
+/** How the backup stands, in a few words. */
+private fun backupStatus(b: BackupState) = when {
+    b.folder == null -> "Not set up" to Status.UNUSED
+    b.error != null -> "Not working" to Status.BROKEN
+    b.copying -> "Backing up…" to Status.IN_PROGRESS
+    else -> "Up to date" to Status.WORKING
+}
+
+/** A topic in [Overview]: its icon, [title], and [summary] in its [status] color with a dot, or plain without one. */
+@Composable
+private fun TopicRow(
+    icon: DrawableResource, tint: Color, title: String, summary: String, status: Status? = null,
+    onOpen: (String) -> Unit, extra: (@Composable () -> Unit)? = null,
+) {
+    val color = status?.color ?: tint
+    Row(
+        Modifier.fillMaxWidth().clickable { onOpen(title) }.padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Box(Modifier.size(40.dp).clip(CircleShape).background(color.copy(alpha = 0.15f)), Alignment.Center) {
+            Icon(painterResource(icon), null, Modifier.size(22.dp), tint = color)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                status?.let { StatusDot(it) }
+                Text(summary, style = MaterialTheme.typography.bodyMedium, color = status?.color ?: MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            extra?.invoke()
+        }
+        Icon(painterResource(Res.drawable.ic_chevron_right), null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** The zones as a bar, each as wide as its heart rates, from zone 1's start to [max]. */
+@Composable
+private fun ZoneBar(starts: List<Int>, max: Int) {
+    Row(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape)) {
+        starts.forEachIndexed { i, z ->
+            Box(Modifier.weight(((starts.getOrNull(i + 1) ?: max) - z).coerceAtLeast(1).toFloat()).fillMaxHeight().background(Color(ZONE_COLORS[i])))
+        }
+    }
+}
+
+/** The page of the topic titled [title], as its row in [Overview] names it. */
+@Composable
+private fun Topic(
+    title: String, s: Settings, offline: OfflineMapState, backup: BackupState, strap: StrapState, peripherals: List<PeripheralView>,
+    updateStatus: String, onEdit: (Settings) -> Unit, onOpenActivity: (String) -> Unit, onAdded: (String) -> Unit,
+) = when (title) {
+    GENERAL -> Group {
         ChoiceRow("Units", listOf("Kilometres", "Miles"), if (s.miles) 1 else 0) { onEdit(s.copy(miles = it == 1)) }
         ChoiceRow("Clock", listOf("12-hour", "24-hour"), if (s.clock24h) 1 else 0) { onEdit(s.copy(clock24h = it == 1)) }
         // 2026-12-07 is a Monday, so day n of that week is ISO day n.
@@ -317,16 +453,16 @@ private fun Overview(
         NumberRow("Hold to stop", "${s.stopHoldMs} ms", s.stopHoldMs, "ms", STOP_HOLD_MS) {
             onEdit(s.copy(stopHoldMs = it))
         }
+        NumberRow("Hold to undo a lap or bookmark", "${s.undoHoldMs} ms", s.undoHoldMs, "ms", STOP_HOLD_MS) {
+            onEdit(s.copy(undoHoldMs = it))
+        }
         SwitchRow("Check GitHub for updates", updateStatus, s.updateCheck) { onEdit(s.copy(updateCheck = it)) }
     }
 
-    HeartRateZones(s, onEdit)
-
-    Group("Activities") {
-        Activities(s, onEdit, onOpenActivity, onAdded)
-    }
-
-    Group("Heart rate strap") {
+    ZONES -> Group { ZoneRows(s, Clock.System.todayIn(TimeZone.currentSystemDefault()), onEdit) }
+    ACTIVITIES -> Group { Activities(s, onEdit, onOpenActivity, onAdded) }
+    STATS -> Group { SectionRows(StatsSection.entries, s.statsSections, { it.label }) { onEdit(s.copy(statsSections = it)) } }
+    STRAP -> Group {
         SwitchRow("Use a chest strap", "Heart rate from a Bluetooth strap", s.strapHr) {
             onEdit(s.copy(strapHr = it))
         }
@@ -344,9 +480,7 @@ private fun Overview(
         }
     }
 
-    peripherals.forEach { it.settingsGroup(s, onEdit) }
-
-    Group("Map") {
+    MAP -> Group {
         ChoiceRow("Map tiles", TILE_SOURCE_NAMES, s.tileSource) { onEdit(s.copy(tileSource = it)) }
         when (s.tileSource) {
             TILES_OFFLINE -> OfflineDownloads(offline)
@@ -359,12 +493,12 @@ private fun Overview(
             else -> Hint("Downloads as you go and keeps what you've seen")
         }
         OfflineFiles(offline, inUse = s.tileSource == TILES_OFFLINE)
-        SkiTrailMaps(offline, hiddenPistes, deletePistes)
+        SkiTrailMaps(offline)
         // How the last map, style or trail map import went, under both as either can be hidden.
         offline.status?.let { Hint(it) }
     }
 
-    Group("Backup") {
+    BACKUP -> Group {
         BackupRows(backup)
         val mapBytes = (listOfNotNull(offline.map, offline.theme) + offline.pistes).sumOf { it.bytes }
         val mapSize = formatFileSize(mapBytes)
@@ -378,16 +512,17 @@ private fun Overview(
             s.protectBackup,
         ) { onEdit(s.copy(protectBackup = it)) }
     }
+    else -> Group { peripherals.first { it.name == title }.settingsGroup(s, onEdit) }
 }
 
 /** The backup folder with how it stands: not set up, failing, copying or up to date. */
 @Composable
 private fun BackupRows(b: BackupState) {
-    val (state, status) = when {
-        b.folder == null -> "Not set up: tap to pick a folder" to Status.UNUSED
-        b.error != null -> "Not working: ${b.error}" to Status.BROKEN
-        b.copying -> "Backing up…" to Status.IN_PROGRESS
-        else -> "Up to date" to Status.WORKING
+    val (word, status) = backupStatus(b)
+    val state = when {
+        b.folder == null -> "$word: tap to pick a folder"
+        b.error != null -> "$word: ${b.error}"
+        else -> word
     }
     Hint("Copies activities, routes and settings to a folder")
     ListItem(
@@ -395,6 +530,7 @@ private fun BackupRows(b: BackupState) {
         supportingContent = {
             Column {
                 Text(state, color = status.color)
+                b.onDismissError?.let { TextButton(onClick = it) { Text("Dismiss") } }
                 if (b.copying && b.error == null) {
                     val p = b.progress
                     ProgressBar(p?.let { (done, total) -> if (total > 0) done.toFloat() / total else 1f }) {
@@ -446,9 +582,9 @@ private fun ProgressBar(fraction: Float?, label: () -> String) {
 
 /** The trail maps, each to rename or delete (with Undo) like a route, and a row to add another. */
 @Composable
-private fun SkiTrailMaps(o: OfflineMapState, hidden: Set<String>, onDelete: (String) -> Unit) {
+private fun SkiTrailMaps(o: OfflineMapState) {
     var renaming by remember { mutableStateOf<String?>(null) }
-    val shown = o.pistes.filter { it.name !in hidden }
+    val shown = o.pistes
     SubHeading("Ski trail maps")
     Hint("Runs and lifts for no signal, from OpenSkiMap or a GeoJSON file")
     for (m in shown) {
@@ -459,7 +595,7 @@ private fun SkiTrailMaps(o: OfflineMapState, hidden: Set<String>, onDelete: (Str
             },
             leadingContent = { StatusDot(Status.WORKING) },
             trailingContent = {
-                OverflowMenu("More for ${m.name}", listOf("Rename" to { renaming = m.name }, "Delete" to { onDelete(m.name) }))
+                OverflowMenu("More for ${m.name}", listOf("Rename" to { renaming = m.name }, "Delete" to { o.onDeletePistes(m.name) }))
             },
         )
     }
@@ -558,15 +694,24 @@ private fun Activities(s: Settings, onEdit: (Settings) -> Unit, onOpenActivity: 
                 .clickable { onOpenActivity(a.id) },
         )
     } }
-    var adding by remember { mutableStateOf(false) }
-    ActionRow("Add activity", null) { adding = true }
-    if (adding) {
-        RenameDialog("New activity", "", taken = s.activities.map { it.name }, onDismiss = { adding = false }, action = "Add") { name ->
+    // Adding picks the activity to copy, then names the copy.
+    var picking by remember { mutableStateOf(false) }
+    var copying by remember { mutableStateOf<Activity?>(null) }
+    ActionRow("Add activity", "A copy of one you have, to change") { picking = true }
+    if (picking) {
+        ChoiceDialog("Copy", s.activities.map { it.name }, -1, onDismiss = { picking = false }) {
+            picking = false
+            copying = s.activities[it]
+        }
+    }
+    copying?.let { from ->
+        RenameDialog("New activity", "", taken = s.activities.map { it.name }, onDismiss = { copying = null }, action = "Add") { name ->
             // An activity renamed but not yet saved can still hold this name as its id; a clash gets a number.
-            val base = name.trim()
-            val id = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base $it" }.first { c -> s.activities.none { it.id == c } }
-            onEdit(s.copy(activities = s.activities + Activity(id, name, ACTIVITY_PALETTE[s.activities.size % ACTIVITY_PALETTE.size])))
-            adding = false
+            val trimmed = name.trim()
+            val id = generateSequence(1) { it + 1 }.map { if (it == 1) trimmed else "$trimmed $it" }.first { c -> s.activities.none { it.id == c } }
+            val color = ACTIVITY_PALETTE[s.activities.size % ACTIVITY_PALETTE.size]
+            onEdit(s.copy(activities = s.activities + from.copy(id = id, name = name, color = color, copiedFrom = from.name)))
+            copying = null
             onAdded(id)
         }
     }
@@ -623,6 +768,8 @@ private fun ActivityPage(a: Activity, miles: Boolean, canDelete: Boolean, onEdit
     Group("Activity") { ActivityOptions(a, miles, onEdit) }
     Group("Phone screens") { PhoneScreens(a, onEdit) }
     Group("Summary") { SummaryStats(a, onEdit) }
+    if (a.kind == Kind.GPS) Group("Best efforts") { BestEffortRows(a, miles, onEdit) }
+    Group("Sections") { SectionRows(ActivitySection.entries, a.sections, { it.label }) { onEdit(a.copy(sections = it)) } }
     TextButton(
         enabled = canDelete, onClick = onDelete,
         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
@@ -646,14 +793,14 @@ private fun ActivityOptions(a: Activity, miles: Boolean, onEdit: (Activity) -> U
         // The screens start over, since the old ones may show stats the new base doesn't have. Standing in a lift line
         // is stopped; elsewhere auto-pause starts off.
         val pause = if (kind == Kind.SKI) PaceFilter.STOPPED_MPS else PaceFilter.NEVER_STOPPED_MPS
-        onEdit(a.copy(kind = kind, phoneScreens = defaultPhoneScreens(kind), summary = defaultSummary(kind), autoPauseMps = pause))
+        val base = STARTER_ACTIVITIES.first { it.kind == kind }.id
+        onEdit(a.copy(kind = kind, base = base, screens = defaultPhoneScreens(kind), summary = defaultSummary(kind), autoPauseMps = pause))
     }
     ColorRow("Color", a.color) { onEdit(a.copy(color = it)) }
     if (a.kind == Kind.GPS) {
         AutoPauseRow(a.autoPauseMps, miles) { onEdit(a.copy(autoPauseMps = it)) }
         TopSpeedRow(a.topSpeedMps, miles) { onEdit(a.copy(topSpeedMps = it)) }
         StopRows(a, miles, onEdit)
-        ChoiceRow("Best efforts", EFFORT_SET_NAMES, a.efforts.ordinal) { onEdit(a.copy(efforts = EffortSet.entries[it])) }
     }
     if (a.kind == Kind.WORKOUT) {
         SwitchRow("Enter distance after the workout", "As on a treadmill or an indoor bike: asked when it stops, for its average pace and speed", a.askDistance) {
@@ -662,28 +809,122 @@ private fun ActivityOptions(a: Activity, miles: Boolean, onEdit: (Activity) -> U
     }
 }
 
-/** [EffortSet]'s entries as the activity page names them. */
-private val EFFORT_SET_NAMES = listOf(
-    "Running: 400 m to marathon", "Walking: 1 mile, 5 km, 10 km", "Cycling: 10 to 100 km", "Hiking: 300, 500 and 1000 m of climb", "None",
-)
+/** The [shown] of [all] sections in order, each moved or hidden from its menu; then the hidden, each to show again. */
+@Composable
+private fun <T> SectionRows(all: List<T>, shown: List<T>, label: (T) -> String, onSet: (List<T>) -> Unit) {
+    shown.forEachIndexed { n, section ->
+        ListItem(
+            headlineContent = { Text(label(section)) },
+            trailingContent = {
+                var menu by remember { mutableStateOf(false) }
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(painterResource(Res.drawable.ic_more_vert), "${label(section)} options") }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        fun swap(other: Int) = shown.toMutableList().also { it[n] = shown[other]; it[other] = section }
+                        DropdownMenuItem({ Text("Move up") }, enabled = n > 0, onClick = { menu = false; onSet(swap(n - 1)) })
+                        DropdownMenuItem({ Text("Move down") }, enabled = n < shown.lastIndex, onClick = { menu = false; onSet(swap(n + 1)) })
+                        DropdownMenuItem({ Text("Hide") }, onClick = { menu = false; onSet(shown - section) })
+                    }
+                }
+            },
+        )
+    }
+    for (section in all - shown.toSet()) {
+        ListItem(
+            headlineContent = { Text(label(section), color = MaterialTheme.colorScheme.onSurfaceVariant) },
+            supportingContent = { Text("Hidden") },
+            trailingContent = { TextButton(onClick = { onSet(shown + section) }) { Text("Show") } },
+        )
+    }
+}
+
+/** The distances and climbs Stats ranks this activity's best efforts over: the standard ones and any added. */
+@Composable
+private fun BestEffortRows(a: Activity, miles: Boolean, onEdit: (Activity) -> Unit) {
+    val mine = a.bestEfforts
+    val all = STANDARD_EFFORTS + mine
+    @Composable
+    fun row(label: String, on: Boolean, set: (Boolean) -> Unit) = ListItem(
+        headlineContent = { Text(label) },
+        trailingContent = { Checkbox(on, onCheckedChange = set) },
+        modifier = Modifier.clickable { set(!on) },
+    )
+    for (m in all.distancesM) {
+        row(distanceLabel(m), m in mine.distancesM) { on ->
+            onEdit(a.copy(bestEfforts = mine.copy(distancesM = if (on) (mine.distancesM + m).sorted() else mine.distancesM - m)))
+        }
+    }
+    for (m in all.climbsM) {
+        row("${formatElevation(m.toLong(), miles)} of climbing", m in mine.climbsM) { on ->
+            onEdit(a.copy(bestEfforts = mine.copy(climbsM = if (on) (mine.climbsM + m).sorted() else mine.climbsM - m)))
+        }
+    }
+    var adding by remember { mutableStateOf(false) }
+    ActionRow("Add distance", "Any other, such as a local race's") { adding = true }
+    if (adding) EffortDistanceDialog(miles, onDismiss = { adding = false }) { m ->
+        onEdit(a.copy(bestEfforts = mine + Efforts(listOf(m), emptyList())))
+    }
+}
+
+/** A distance for best efforts, typed in miles or km and kept in whole metres. */
+@Composable
+private fun EffortDistanceDialog(miles: Boolean, onDismiss: () -> Unit, onAdd: (Int) -> Unit) {
+    val unitM = if (miles) METERS_PER_MILE else 1000.0
+    var text by remember { mutableStateOf("") }
+    val m = text.toDoubleOrNull()?.let { (it * unitM).roundToInt() }?.takeIf { it in 100..1_000_000 }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add distance") },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                singleLine = true,
+                suffix = { Text(if (miles) "mi" else "km") },
+                isError = text.isNotEmpty() && m == null,
+                supportingText = { if (text.isNotEmpty() && m == null) Text("100 m to 1000 km") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            )
+        },
+        confirmButton = {
+            TextButton(enabled = m != null, onClick = {
+                onAdd(m!!)
+                onDismiss()
+            }) { Text("Add") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
 
 /** The recording screen's stat screens: each laid out as it shows, a slot tapped to pick its stat. */
 @Composable
 private fun PhoneScreens(a: Activity, onEdit: (Activity) -> Unit) {
-    val screens = a.phoneScreens
-    fun set(to: List<List<PhoneStat>>) = onEdit(a.copy(phoneScreens = to))
+    val screens = a.screens
+    fun set(to: List<PhoneScreen>) = onEdit(a.copy(screens = to))
     val choices = PhoneStat.entries.filter { a.kind in it.kinds }
     var choosing by remember { mutableStateOf<Pair<Int, Int>?>(null) }  // screen and slot being picked
     choosing?.let { (screen, slot) ->
-        ChoiceDialog("Stat", choices.map { it.label }, choices.indexOf(screens[screen][slot]), onDismiss = { choosing = null }) { i ->
-            set(screens.mapIndexed { n, stats -> if (n == screen) stats.mapIndexed { k, st -> if (k == slot) choices[i] else st } else stats })
+        ChoiceDialog("Stat", choices.map { it.label }, choices.indexOf(screens[screen].stats[slot]), onDismiss = { choosing = null }) { i ->
+            set(screens.mapIndexed { n, sc -> if (n == screen) sc.copy(stats = sc.stats.mapIndexed { k, st -> if (k == slot) choices[i] else st }) else sc })
             choosing = null
         }
     }
-    screens.forEachIndexed { n, stats ->
+    var showing by remember { mutableStateOf<Int?>(null) }  // the screen whose route setting is being picked
+    showing?.let { n ->
+        ChoiceDialog("Shows", RouteShow.entries.map { it.label }, screens[n].show.ordinal, onDismiss = { showing = null }) { i ->
+            set(screens.mapIndexed { k, sc -> if (k == n) sc.copy(show = RouteShow.entries[i]) else sc })
+            showing = null
+        }
+    }
+    screens.forEachIndexed { n, screen ->
+        val stats = screen.stats
         OutlinedCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp)) {
-                Text("Screen ${n + 1}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                Column(Modifier.weight(1f)) {
+                    Text("Screen ${n + 1}", style = MaterialTheme.typography.titleSmall)
+                    val notes = listOfNotNull(screen.show.label.takeIf { a.kind == Kind.GPS }, "Stats only".takeIf { screen.statsOnly })
+                    if (notes.isNotEmpty()) Text(notes.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 var menu by remember { mutableStateOf(false) }
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(painterResource(Res.drawable.ic_more_vert), "Screen ${n + 1} options") }
@@ -691,6 +932,11 @@ private fun PhoneScreens(a: Activity, onEdit: (Activity) -> Unit) {
                         fun swap(other: Int) = screens.toMutableList().also { it[n] = screens[other]; it[other] = screens[n] }
                         DropdownMenuItem({ Text("Move up") }, enabled = n > 0, onClick = { menu = false; set(swap(n - 1)) })
                         DropdownMenuItem({ Text("Move down") }, enabled = n < screens.lastIndex, onClick = { menu = false; set(swap(n + 1)) })
+                        if (a.kind == Kind.GPS) DropdownMenuItem({ Text("Shows…") }, onClick = { menu = false; showing = n })
+                        if (a.kind != Kind.WORKOUT) DropdownMenuItem(
+                            { Text(if (screen.statsOnly) "Show the map" else "Stats only, no map") },
+                            onClick = { menu = false; set(screens.mapIndexed { k, sc -> if (k == n) sc.copy(statsOnly = !sc.statsOnly) else sc }) },
+                        )
                         DropdownMenuItem(
                             { Text(if (screens.size > 1) "Delete" else "Delete (one is needed)") }, enabled = screens.size > 1,
                             onClick = { menu = false; set(screens.filterIndexed { i, _ -> i != n }) },
@@ -708,7 +954,7 @@ private fun PhoneScreens(a: Activity, onEdit: (Activity) -> Unit) {
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = if (k == 0) 16.dp else 10.dp))
                 }
                 slot(0, Modifier.fillMaxWidth())
-                for (row in listOf(1, 3)) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (row in 1 until PHONE_SCREEN_STATS step 2) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     slot(row, Modifier.weight(1f))
                     slot(row + 1, Modifier.weight(1f))
                 }
@@ -861,14 +1107,16 @@ private fun SpeedDialog(title: String, mps: Double, maxMps: Double, miles: Boole
 }
 
 @Composable
-fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
+fun Group(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
-        Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp))
-        HorizontalDivider(Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        if (title != null) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp))
+            HorizontalDivider(Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        }
         content()
         Spacer(Modifier.height(8.dp))
     }
@@ -1040,21 +1288,17 @@ private fun NumberRow(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun HeartRateZones(s: Settings, onEdit: (Settings) -> Unit) {
-    Group("Heart rate zones") { ZoneRows(s, Clock.System.todayIn(TimeZone.currentSystemDefault()), onEdit) }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
 private fun ZoneRows(s: Settings, today: LocalDate, onEdit: (Settings) -> Unit) {
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        val labels = listOf("Birthday", "% of max", "Fixed bpm", "MAF")
+        val labels = listOf("Birthday", "% of max", "Fixed", "MAF")
         ZoneMethod.entries.forEachIndexed { i, method ->
             SegmentedButton(
                 selected = s.zoneMethod == method,
                 onClick = { onEdit(s.copy(zoneMethod = method)) },
                 shape = SegmentedButtonDefaults.itemShape(i, labels.size),
-            ) { Text(labels[i]) }
+                // The fill shows which is picked; a check beside it leaves too little room for the labels.
+                icon = {},
+            ) { Text(labels[i], maxLines = 1) }
         }
     }
     Hint(
