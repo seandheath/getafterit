@@ -150,6 +150,7 @@ private fun AppContent(state: AppState) {
                     platform.forgetStrap()
                     state.refreshStrap()
                 },
+                bluetooth = platform.canUseBluetooth(),
             ),
             onChange = state::editSettings,
             onBack = state::closeSettings,

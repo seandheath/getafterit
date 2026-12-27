@@ -154,7 +154,10 @@ class PebbleSession(
             scope.launch { sendRunState() }
             return true
         }
-        if (!paired()) return false
+        if (!paired()) {
+            scope.launch { send(mapOf(Keys.ERROR to Value.Text(NOT_PAIRED))) }
+            return false
+        }
         if (!host.start(atMs)) {
             scope.launch { send(mapOf(Keys.ERROR to Value.Text(CANT_RECORD))) }
             return false
@@ -198,6 +201,11 @@ class PebbleSession(
         }
         // The watch has the name in capitals; a deleted activity keeps the name the watch had.
         val activity = host.settings.value.activities.find { it.name.uppercase() == name }?.name ?: name
+        // An in-progress watch workout needs the companion association to start recording from the background.
+        if (!stopped && host.recording.value == null && !paired()) {
+            scope.launch { send(mapOf(Keys.ERROR to Value.Text(NOT_PAIRED))) }
+            return false
+        }
         // Stopped on the watch while the phone was away: the phone stops too, at the watch's stop.
         if (!host.backfill(activity, log, stopped)) {
             scope.launch { send(mapOf(Keys.ERROR to Value.Text(CANT_RECORD))) }
@@ -209,6 +217,7 @@ class PebbleSession(
 }
 
 private const val CANT_RECORD = "Allow location all the time for Get After It on the phone"
+private const val NOT_PAIRED = "Pair the watch in Get After It's Pebble settings on the phone"
 
 /**
  * The run's totals for the watch, as the phone's screen showed them when they were worked out, with when it next

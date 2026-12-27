@@ -9,6 +9,7 @@ import android.graphics.Bitmap
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import android.Manifest
+import android.app.ActivityManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -24,6 +25,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalView
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
@@ -42,6 +44,7 @@ import org.luckyobserver.getafterit.map.OfflineMap
 import org.luckyobserver.getafterit.map.httpGet
 import org.luckyobserver.getafterit.map.importTrailMap
 import org.luckyobserver.getafterit.metrics.trackText
+import org.luckyobserver.getafterit.pebble.pebble
 import org.luckyobserver.getafterit.ui.App
 import org.luckyobserver.getafterit.ui.AppState
 import org.luckyobserver.getafterit.ui.Pick
@@ -57,12 +60,20 @@ class MainActivity : ComponentActivity(), Platform {
         val app = application as App
         AppState(this, lifecycleScope + Alerts.handler, app.settings, app.runs, app.courses, app.pistes, app.tiles, app.backup, app.tracker, app.peripherals, app.jobs)
     }
-    /** Runtime permission requests: location and notifications (API 33+). */
+    private val permanentlyDenied = mutableSetOf<String>()
+
+    private fun recordGrant(permission: String, granted: Boolean) {
+        if (granted) permanentlyDenied.remove(permission)
+        else if (!shouldShowRequestPermissionRationale(permission)) permanentlyDenied.add(permission)
+    }
+
+    /** Runtime permission requests: location, notifications (API 33+) and Bluetooth (API 31+). */
     private val runtimePermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
         for ((perm, granted) in grants) {
             Log.d(TAG, "$perm granted=$granted")
+            recordGrant(perm, granted)
         }
         state.permissionsChanged()
     }
@@ -73,6 +84,7 @@ class MainActivity : ComponentActivity(), Platform {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         Log.d(TAG, "ACCESS_BACKGROUND_LOCATION granted=$granted")
+        recordGrant(Manifest.permission.ACCESS_BACKGROUND_LOCATION, granted)
         state.permissionsChanged()
     }
 
@@ -153,7 +165,11 @@ class MainActivity : ComponentActivity(), Platform {
     // The strap's heart rate is read over Bluetooth, so pairing one asks for it first.
     private val strapBluetoothLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { granted -> if (granted) pairStrap() }
+    ) { granted ->
+        recordGrant(Manifest.permission.BLUETOOTH_CONNECT, granted)
+        state.permissionsChanged()
+        if (granted) pairStrap()
+    }
 
     private fun strapChosen(address: String, name: String?) {
         StrapStore.save(this, address, name)
@@ -172,6 +188,7 @@ class MainActivity : ComponentActivity(), Platform {
 
     override fun onResume() {
         super.onResume()
+        permanentlyDenied.removeAll(::isGranted)
         state.permissionsChanged()
     }
 
@@ -205,35 +222,98 @@ class MainActivity : ComponentActivity(), Platform {
     private fun isGranted(permission: String): Boolean =
         ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
+    private fun openAppSettings() {
+        startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+    }
+
+    private fun openNotificationSettings() {
+        startActivity(
+            Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName),
+        )
+    }
+
     /**
      * What still needs doing, each asked for only when the user taps it
      * (Android's guidance: request in context, say why). Empty when ready.
      */
     override fun missingSetup(): List<SetupItem> {
         val location = isGranted(Manifest.permission.ACCESS_FINE_LOCATION)
+        val settings = (application as App).settings.get()
         return buildList {
-            if (!location) add(SetupItem(
-                "Allow location", "Records your activities and shows where you are on the map.", "Allow",
-            ) {
-                runtimePermissionLauncher.launch(
-                    arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
-                )
-            })
-            if (!isGranted(Manifest.permission.ACCESS_BACKGROUND_LOCATION)) add(SetupItem(
-                "Allow location all the time",
-                "Keeps recording while your phone is locked. Choose \"Allow all the time\".",
-                "Open setting", enabled = location,
-            ) { backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) })
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !isGranted(Manifest.permission.POST_NOTIFICATIONS)) add(SetupItem(
-                "Allow notifications", "Shows the activity you're recording in the notification shade, a tap away.", "Allow",
-            ) { runtimePermissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) })
+            if (!location) {
+                val blocked = Manifest.permission.ACCESS_FINE_LOCATION in permanentlyDenied
+                add(SetupItem(
+                    "Allow location",
+                    if (blocked) "Records your activities and shows where you are on the map. Turn on precise Location in app settings."
+                    else "Records your activities and shows where you are on the map.",
+                    if (blocked) "Open app settings" else "Allow",
+                ) {
+                    if (blocked) openAppSettings()
+                    else runtimePermissionLauncher.launch(
+                        arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+                    )
+                })
+            }
+            if (!isGranted(Manifest.permission.ACCESS_BACKGROUND_LOCATION)) {
+                val blocked = Manifest.permission.ACCESS_BACKGROUND_LOCATION in permanentlyDenied
+                add(SetupItem(
+                    "Allow location all the time",
+                    "Keeps recording while your phone is locked. Choose \"Allow all the time\".",
+                    if (blocked) "Open app settings" else "Open setting",
+                    enabled = location,
+                ) {
+                    if (blocked) openAppSettings()
+                    else backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                })
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !isGranted(Manifest.permission.POST_NOTIFICATIONS)) {
+                val blocked = Manifest.permission.POST_NOTIFICATIONS in permanentlyDenied
+                add(SetupItem(
+                    "Allow notifications",
+                    "Shows the activity you're recording in the notification shade, a tap away.",
+                    if (blocked) "Open setting" else "Allow",
+                ) {
+                    if (blocked) openNotificationSettings()
+                    else runtimePermissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                })
+            } else if (!NotificationManagerCompat.from(this@MainActivity).areNotificationsEnabled()) {
+                add(SetupItem(
+                    "Allow notifications",
+                    "Shows the activity you're recording in the notification shade, a tap away.",
+                    "Open setting",
+                ) { openNotificationSettings() })
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                getSystemService(ActivityManager::class.java).isBackgroundRestricted) {
+                add(SetupItem(
+                    "Allow background usage",
+                    "Keeps recording while your phone is locked or started from your watch. Turn on Allow background usage in Battery settings.",
+                    "Open app settings",
+                ) { openAppSettings() })
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && (settings.pebble || settings.strapHr) &&
+                !isGranted(Manifest.permission.BLUETOOTH_CONNECT)) {
+                val blocked = Manifest.permission.BLUETOOTH_CONNECT in permanentlyDenied
+                val why = when {
+                    settings.pebble && settings.strapHr -> "Connects to your Pebble and reads heart rate from your chest strap."
+                    settings.pebble -> "Connects to your Pebble and pairs it so the watch can start activities."
+                    else -> "Reads heart rate from your chest strap."
+                }
+                add(SetupItem(
+                    "Allow Bluetooth",
+                    why,
+                    if (blocked) "Open app settings" else "Allow",
+                ) {
+                    if (blocked) openAppSettings()
+                    else runtimePermissionLauncher.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT))
+                })
+            }
             // GrapheneOS lets the user switch network access off per app.
             if (!isGranted(Manifest.permission.INTERNET)) add(SetupItem(
                 "Allow network", "Map tiles are downloaded from the internet. Turn on Network in the app's permissions.",
                 "Open app settings",
-            ) {
-                startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
-            })
+            ) { openAppSettings() })
         }
     }
 
@@ -315,9 +395,12 @@ class MainActivity : ComponentActivity(), Platform {
 
     override fun strapName() = StrapStore.name(this)
 
+    override fun canUseBluetooth() = Build.VERSION.SDK_INT < 31 || isGranted(Manifest.permission.BLUETOOTH_CONNECT)
+
     override fun pairStrap() {
-        if (Build.VERSION.SDK_INT >= 31 && !isGranted(Manifest.permission.BLUETOOTH_CONNECT)) {
-            strapBluetoothLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+        if (!canUseBluetooth()) {
+            if (Manifest.permission.BLUETOOTH_CONNECT in permanentlyDenied) openAppSettings()
+            else strapBluetoothLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
             return
         }
         CdmManager.requestStrapPairing(this, strapPairingLauncher, ::strapChosen)

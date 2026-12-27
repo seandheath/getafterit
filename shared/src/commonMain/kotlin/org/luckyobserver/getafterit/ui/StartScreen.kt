@@ -139,7 +139,21 @@ fun StartScreen(
                 if (usesGps) gpsShown(gps, miles).let { StatusPill(Res.drawable.ic_gps, listOfNotNull(it.headline, it.detail).joinToString(" · "), it.color, it.searching) }
             }
             // What to do about a peripheral that isn't working is too long for its pill.
-            for (p in peripherals) if (!p.working && p.detail != null) Text(p.detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            for (p in peripherals) if (!p.working && p.detail != null) {
+                val action = p.onAction
+                if (action != null) ListItem(
+                    headlineContent = { Text(p.headline) },
+                    supportingContent = { Text(p.detail) },
+                    leadingContent = { Icon(painterResource(Res.drawable.ic_watch), null) },
+                    colors = ListItemDefaults.colors(
+                        containerColor = Color(0xFFC62828),
+                        headlineColor = Color.White,
+                        supportingColor = Color.White,
+                        leadingIconColor = Color.White,
+                    ),
+                    modifier = Modifier.clip(MaterialTheme.shapes.large).clickable(onClick = action),
+                ) else Text(p.detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            }
 
             if (backupError != null) ListItem(
                 headlineContent = { Text("Backup isn't working") },

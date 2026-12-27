@@ -60,6 +60,7 @@ class HistoryStateTest {
         override fun offlineTheme(): StoredFile? = null
         override fun clearOfflineTheme() {}
         override fun strapName(): String? = null
+        override fun canUseBluetooth() = true
         override fun pairStrap() {}
         override fun forgetStrap() {}
         override val releaseTag: String? = null

@@ -42,15 +42,24 @@ class PebbleState(
 /** What the app shows of the Pebble with the saved [settings]. */
 fun pebbleView(settings: Settings, p: PebbleState) = PeripheralView(
     name = "Pebble",
-    status = if (!settings.pebble) null else PeripheralStatus(
-        headline = p.update ?: if (p.connected) "Watch connected" else "Watch not connected",
-        detail = when {
-            p.update != null -> "The watch app and the phone app don't match."
-            p.connected -> null
-            else -> "Open the Pebble app and check the watch is paired."
-        },
-        working = p.connected && p.update == null,
-    ),
+    status = if (!settings.pebble) null else when {
+        !p.bluetooth -> PeripheralStatus(
+            "Bluetooth needed",
+            "Tap to allow Bluetooth so Get After It can pair with your Pebble.",
+            working = false,
+            onAction = p.onAllowBluetooth,
+        )
+        !p.paired -> PeripheralStatus(
+            "Watch not paired",
+            if (p.noBondedPebble) "No Pebble among this phone's Bluetooth devices: pair the watch in the Pebble app, then tap here."
+            else "Tap to pair the watch so it can start activities while this app is closed.",
+            working = false,
+            onAction = p.onPair,
+        )
+        p.update != null -> PeripheralStatus(p.update, "The watch app and the phone app don't match.", working = false)
+        p.connected -> PeripheralStatus("Watch connected", null, working = true)
+        else -> PeripheralStatus("Watch not connected", "Open the Pebble app and check the watch is paired.", working = false)
+    },
     problem = { s ->
         p.inbox?.takeIf { s.pebble }?.let { max ->
             messageBytes(s.toWatch()).takeIf { it > max }

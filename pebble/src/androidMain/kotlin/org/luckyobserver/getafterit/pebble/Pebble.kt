@@ -4,9 +4,13 @@ import android.Manifest
 import android.bluetooth.BluetoothManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings as AndroidSettings
 import android.util.Log
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -51,7 +55,12 @@ class Pebble(private val context: Context, private val host: PeripheralHost) : P
         var inbox by remember { mutableStateOf(PebbleMessenger.inboxBytes(context)) }
         var storageShort by remember { mutableIntStateOf(PebbleMessenger.storageShortBytes(context)) }
         var noBondedPebble by remember { mutableStateOf(false) }
-        val allowBluetooth = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { bluetooth = it }
+        var bluetoothBlocked by remember { mutableStateOf(false) }
+        val activity = LocalActivity.current
+        val allowBluetooth = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            bluetooth = granted
+            bluetoothBlocked = !granted && activity?.shouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_CONNECT) == false
+        }
         val pairing = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
             paired = WatchPairing.isPaired(context)
         }
@@ -79,7 +88,16 @@ class Pebble(private val context: Context, private val host: PeripheralHost) : P
             inbox = inbox,
             storageShort = storageShort,
             noBondedPebble = noBondedPebble,
-            onAllowBluetooth = { allowBluetooth.launch(Manifest.permission.BLUETOOTH_CONNECT) },
+            onAllowBluetooth = {
+                if (bluetoothBlocked) {
+                    context.startActivity(
+                        Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                } else {
+                    allowBluetooth.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                }
+            },
             onPair = { noBondedPebble = !WatchPairing.requestPairing(context) { pairing.launch(it) } },
         ))
     }

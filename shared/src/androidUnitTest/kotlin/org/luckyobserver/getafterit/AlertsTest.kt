@@ -22,4 +22,12 @@ class AlertsTest {
         Alerts.dismiss()
         assertNull(Alerts.message.value)
     }
+
+    @Test fun wrappedExceptionIncludesItsCause() {
+        val wrapped = RuntimeException("Unable to start service", SecurityException("missing location"))
+        assertEquals(
+            "RuntimeException: Unable to start service\nCaused by: SecurityException: missing location",
+            Alerts.describe(wrapped),
+        )
+    }
 }

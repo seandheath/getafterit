@@ -1,5 +1,12 @@
 # Changelog
 
+## release-0.3.15 (2026-12-27)
+
+- Setup checks app-level notifications, background battery restrictions, and Bluetooth when a Pebble or chest strap is enabled, and opens Android settings if a permission was permanently denied
+- Start and Settings flag missing Pebble Bluetooth permission or companion pairing with a tap-to-fix banner instead of showing Watch connected, and chest strap settings flag missing Bluetooth
+- Unpaired watch starts and in-progress backfills now tell the watch to pair in Pebble settings instead of trying to start recording in the background
+- Crash alerts now include the underlying cause
+
 ## release-0.3.14 (2026-12-20)
 
 - Ski vertical, run drops and the tallest run read as plain amounts, without a minus sign.

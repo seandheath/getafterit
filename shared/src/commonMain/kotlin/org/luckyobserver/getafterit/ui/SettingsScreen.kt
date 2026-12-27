@@ -170,7 +170,7 @@ class BackupState(
 )
 
 /** The paired chest strap and the actions that change it. */
-class StrapState(val name: String?, val onPair: () -> Unit, val onForget: () -> Unit)
+class StrapState(val name: String?, val onPair: () -> Unit, val onForget: () -> Unit, val bluetooth: Boolean = true)
 
 /** The imported offline map and style, and the actions that change them. */
 class OfflineMapState(
@@ -369,6 +369,7 @@ private fun Overview(
         }
         val (strapText, strapStatus) = when {
             !s.strapHr -> "Off" to null
+            !strap.bluetooth -> "Allow Bluetooth" to Status.BROKEN
             strap.name == null -> "No strap paired" to Status.BROKEN
             else -> strap.name to Status.WORKING
         }
@@ -467,16 +468,25 @@ private fun Topic(
             onEdit(s.copy(strapHr = it))
         }
         if (s.strapHr) {
-            ListItem(
-                headlineContent = { Text(strap.name ?: "No strap paired") },
-                supportingContent = {
-                    if (strap.name == null) Text("Wear it, then tap to pair", color = Status.BROKEN.color)
-                    else Text("Tap to pair another")
-                },
-                leadingContent = { StatusDot(if (strap.name == null) Status.BROKEN else Status.WORKING) },
-                trailingContent = strap.name?.let { { TextButton(onClick = strap.onForget) { Text("Forget") } } },
-                modifier = Modifier.clickable(onClick = strap.onPair),
-            )
+            if (!strap.bluetooth) {
+                ListItem(
+                    headlineContent = { Text("Allow Bluetooth") },
+                    supportingContent = { Text("Tap to allow Bluetooth for your chest strap", color = Status.BROKEN.color) },
+                    leadingContent = { StatusDot(Status.BROKEN) },
+                    modifier = Modifier.clickable(onClick = strap.onPair),
+                )
+            } else {
+                ListItem(
+                    headlineContent = { Text(strap.name ?: "No strap paired") },
+                    supportingContent = {
+                        if (strap.name == null) Text("Wear it, then tap to pair", color = Status.BROKEN.color)
+                        else Text("Tap to pair another")
+                    },
+                    leadingContent = { StatusDot(if (strap.name == null) Status.BROKEN else Status.WORKING) },
+                    trailingContent = strap.name?.let { { TextButton(onClick = strap.onForget) { Text("Forget") } } },
+                    modifier = Modifier.clickable(onClick = strap.onPair),
+                )
+            }
         }
     }
 

@@ -19,7 +19,11 @@ object Alerts {
         report(describe(e))
     }
 
-    fun describe(e: Throwable) = "${e::class.simpleName}: ${e.message}"
+    fun describe(e: Throwable): String {
+        val seen = mutableSetOf(e)
+        return generateSequence(e) { it.cause?.takeIf(seen::add) }
+            .joinToString("\nCaused by: ") { "${it::class.simpleName}: ${it.message}" }
+    }
 
     fun report(message: String) {
         _message.value = message

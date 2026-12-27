@@ -85,6 +85,8 @@ interface Platform {
     fun clearOfflineTheme()
     /** The paired heart rate strap's name, or null. */
     fun strapName(): String?
+    /** Whether Bluetooth permission is granted for peripherals such as a chest strap. */
+    fun canUseBluetooth(): Boolean
     fun pairStrap()
     fun forgetStrap()
     /** This release's tag (release-x.y.z), or null for a debug build, which a release doesn't install over. */

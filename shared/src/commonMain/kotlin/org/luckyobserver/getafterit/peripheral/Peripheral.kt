@@ -24,8 +24,8 @@ class PeripheralView(
     val settingsGroup: @Composable (s: Settings, onEdit: (Settings) -> Unit) -> Unit,
 )
 
-/** A peripheral's line on the Start screen: green when [working], else red, with what to do in [detail]. */
-class PeripheralStatus(val headline: String, val detail: String?, val working: Boolean)
+/** A peripheral's line on the Start screen: green when [working], else red, with what to do in [detail] and an optional [onAction] to fix it. */
+class PeripheralStatus(val headline: String, val detail: String?, val working: Boolean, val onAction: (() -> Unit)? = null)
 
 /** The application, holding the process's host, for a peripheral's platform parts (an Android service) to reach. */
 interface PeripheralHostOwner {

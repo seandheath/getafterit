@@ -160,10 +160,24 @@ class PebbleSessionTest {
         paired = false
         assertEquals(false, receive(watch(Keys.RUN_AT to one(1))))
         assertEquals(null, host.recording.value)
+        assertEquals(Value.Text("Pair the watch in Get After It's Pebble settings on the phone"), lastWith(Keys.ERROR)[Keys.ERROR])
         paired = true
         assertEquals(true, receive(watch(Keys.RUN_AT to one(1))))
         assertNotNull(host.recording.value)
         assertEquals(Value.UInt8(0), lastWith(Keys.RUN_STARTED)[Keys.RUN_PAUSED])
+    }
+
+    @Test fun anInProgressWatchWorkoutNeedsTheCompanionAssociationWhileAStoppedOneDoesNot() {
+        paired = false
+        val record = byteArrayOf(0, 0, 0, 0) + "WORKOUT".encodeToByteArray() + 0 + 0
+        receive(watch(Keys.WORKOUT to Value.Bytes(byteArrayOf(0, 0) + record)))
+        assertEquals(false, receive(watch(Keys.WORKOUT_END to one(record.size))))
+        assertEquals(null, host.backfilled)
+        assertEquals(Value.Text("Pair the watch in Get After It's Pebble settings on the phone"), lastWith(Keys.ERROR)[Keys.ERROR])
+
+        receive(watch(Keys.WORKOUT to Value.Bytes(byteArrayOf(0, 0) + record)))
+        assertEquals(true, receive(watch(Keys.WORKOUT_END to one(record.size), Keys.STOPPED to one(1))))
+        assertNotNull(host.backfilled)
     }
 
     @Test fun aStartThePhoneCantRecordIsRefusedWithWhy() {
