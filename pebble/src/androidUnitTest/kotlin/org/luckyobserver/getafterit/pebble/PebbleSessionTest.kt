@@ -259,10 +259,30 @@ class PebbleSessionTest {
 
     @Test fun aWatchWithAStoppedRunToSendIsLeftAlone() {
         host.start(100_000)
+        sent.clear()
         session.opened()
+        assertTrue(sent.none { Keys.RUN_STARTED in it })
         sent.clear()
         receive(watch(Keys.QUEUED to one(1)))
         assertEquals(emptyList(), sent)
+    }
+
+    @Test fun reconnectingWithAQueuedStopNeverSendsRunStarted() {
+        host.start(100_000)
+        sent.clear()
+        receive(watch(Keys.QUEUED to one(1)))
+        assertTrue(sent.none { Keys.RUN_STARTED in it })
+    }
+
+    @Test fun watchEventsDuringARunDoNotSendRunStarted() {
+        host.start(100_000)
+        session.opened()
+        sent.clear()
+        receive(watch(Keys.WATCH_HR to one(150)))
+        receive(watch(Keys.LAP_PRESSED to one(1)))
+        receive(watch(Keys.BOOKMARK to one(1)))
+        receive(watch(Keys.STORAGE to one(0)))
+        assertTrue(sent.none { Keys.RUN_STARTED in it })
     }
 
     @Test fun pausingOnEitherSideShowsOnTheOther() {

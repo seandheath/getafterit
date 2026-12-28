@@ -21,6 +21,12 @@ import org.luckyobserver.getafterit.readText
 import org.luckyobserver.getafterit.synchronized
 import org.luckyobserver.getafterit.writeText
 import org.luckyobserver.getafterit.writeTextAtomically
+import org.luckyobserver.getafterit.recording.advance
+import org.luckyobserver.getafterit.recording.replay
+import org.luckyobserver.getafterit.recording.roundStarts
+import org.luckyobserver.getafterit.recording.roundsWorked
+import org.luckyobserver.getafterit.settings.TimerMode
+import kotlin.math.abs
 
 private const val INDEX = "index.json"
 // In an activity's attachment folder, the name of the photo shown in place of the map.
@@ -322,16 +328,57 @@ class RunLibrary(
         val same = runs.firstOrNull { it.activity == activity && it.startMs <= watch.endMs && watch.startMs <= it.startMs + it.elapsedMs }
             ?: return@synchronized false
         val saved = track(same.file)
-        val filled = saved.copy(
-            segments = watch.fillGaps(saved.segments, stopped), laps = watch.mergeLaps(saved.laps),
-            bookmarks = watch.mergeBookmarks(saved.bookmarks),
-        )
+        val segments = watch.fillGaps(saved.segments, stopped)
         // A stop before the saved run's first point (a clock out of step) would leave nothing; the file stays.
-        if (filled.segments.isEmpty()) return@synchronized true
+        if (segments.isEmpty()) return@synchronized true
+        val (laps, timer) = reconcileTimer(saved, watch, segments)
+        val filled = saved.copy(
+            segments = segments, laps = laps,
+            bookmarks = watch.mergeBookmarks(saved.bookmarks), timer = timer,
+        )
         path(same.file).writeTextAtomically(RunRecorder.toGpx(filled))
         onSaved(same.file)
         writeIndex(runs.map { if (it.file == same.file) summary(same.file, filled) else it })
         true
+    }
+
+    private fun reconcileTimer(saved: Track, watch: HeartRateLog, segments: List<List<TrackPoint>>): Pair<List<Long>, TimerRecord?> {
+        val record = saved.timer ?: return watch.mergeLaps(saved.laps) to null
+        val timer = record.setup
+        fun activeAtOf(segs: List<List<TrackPoint>>): (Long) -> Long {
+            val start = segs.first().first().timeMs
+            val pauses = segs.zipWithNext { a, b -> a.last().timeMs..b.first().timeMs }
+            return { atMs -> atMs - start - pauses.sumOf { maxOf(0L, minOf(it.last, atMs) - maxOf(it.first, start)) } }
+        }
+        fun wallAtOf(segs: List<List<TrackPoint>>): (Long) -> Long {
+            val start = segs.first().first().timeMs
+            val pauses = segs.zipWithNext { a, b -> a.last().timeMs..b.first().timeMs }
+            return { activeMs ->
+                var at = start + activeMs
+                for (r in pauses) if (r.first < at) at += r.last - r.first
+                at
+            }
+        }
+        val savedWallAt = wallAtOf(saved.segments)
+        val savedActiveEnd = activeAtOf(saved.segments)(saved.segments.last().last().timeMs)
+        val known = when (timer.mode) {
+            TimerMode.COUNTER -> saved.laps
+            TimerMode.COUNTDOWN -> if (record.roundWorkMs.size == timer.rounds) saved.laps + savedWallAt(record.roundWorkMs.sum()) else saved.laps
+            TimerMode.INTERVALS -> emptyList()
+            TimerMode.WINDOW -> {
+                val roundLen = timer.workS * 1000L
+                record.roundWorkMs.mapIndexedNotNull { i, work ->
+                    val at = i * roundLen + work
+                    if (work < roundLen && at < savedActiveEnd) savedWallAt(at) else null
+                }
+            }
+        }
+        val presses = known + watch.laps.filter { t -> known.none { abs(it - t) <= HeartRateLog.SAME_MS } }
+        val activeAt = activeAtOf(segments)
+        val wallAt = wallAtOf(segments)
+        val activeMs = activeAt(segments.last().last().timeMs)
+        val progress = timer.replay(presses, activeAt)
+        return timer.roundStarts(timer.advance(progress, activeMs).first, wallAt) to TimerRecord(timer, timer.roundsWorked(progress, activeMs))
     }
 
     private fun uniqueFile(name: String): Path =

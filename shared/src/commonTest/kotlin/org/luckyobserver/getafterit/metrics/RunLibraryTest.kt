@@ -8,6 +8,8 @@ import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.files.SystemTemporaryDirectory
 import kotlinx.io.writeString
 import org.luckyobserver.getafterit.deleteRecursively
+import org.luckyobserver.getafterit.settings.TimerMode
+import org.luckyobserver.getafterit.settings.WorkoutTimer
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -209,5 +211,29 @@ class RunLibraryTest {
         SystemFileSystem.sink(Path("$first.part")).buffered().use { it.writeString("in-flight") }
         val second = library.newAttachment("a.gpx", "photo.jpg")
         assertEquals("photo (2).jpg", second.name)
+    }
+
+    @Test fun lateStoppedWatchCopyCompletesCountdownTimerWithoutExtraLap() {
+        val start = 1_700_000_000_000L
+        val timer = WorkoutTimer(TimerMode.COUNTDOWN, rounds = 3)
+        // Phone recorded 30 s, missing HR after 15 s and stopped manually before Round 3 finished.
+        val phonePoints = (0..6).map { i ->
+            TrackPoint(start + i * 5_000L, 44.0, -70.0, 0.0, null, if (i <= 3) 140 else null)
+        }
+        val saved = Track(
+            "CrossFit", "CrossFit", listOf(phonePoints),
+            laps = listOf(start + 10_000L, start + 15_000L),
+            timer = TimerRecord(timer, listOf(10_000L, 5_000L)),
+        )
+        write("a.gpx", RunRecorder.toGpx(saved))
+        // Watch finished Round 3 at 22 s (last sample at 20 s, endMs = 25 s) while disconnected.
+        val watchPoints = (0..4).map { i -> TrackPoint(start + i * 5_000L, null, null, null, null, 155) }
+        val log = HeartRateLog(start, watchPoints, start + 25_000L, laps = listOf(start + 22_000L))
+        assertEquals(true, library.fillWatchHeartRate("CrossFit", log, stopped = true))
+        val updated = library.track("a.gpx")
+        assertEquals(listOf(start + 10_000L, start + 15_000L), updated.laps)
+        assertEquals(listOf(10_000L, 5_000L, 7_000L), updated.timer!!.roundWorkMs)
+        assertEquals(start + 20_000L, updated.segments.single().last().timeMs)
+        assertEquals(155, updated.segments.single().last().hr)
     }
 }

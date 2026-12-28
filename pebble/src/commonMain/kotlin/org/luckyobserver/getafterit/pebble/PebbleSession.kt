@@ -46,8 +46,9 @@ class PebbleSession(
 
     fun opened() {
         open = true
-        // Not that there's no run: the watch may have one of its own, which its hello says.
-        scope.launch { syncWatch(sendState = host.recording.value != null || host.ready.value) }
+        // Settings only: the watch may have a run of its own or a stopped one queued to send, which its
+        // hello or next state says; receiving settings also prompts any queued upload.
+        scope.launch { send(host.settings.value.toWatch()) }
         host.setLive(true)
         watchMap.opened()
     }
@@ -74,7 +75,13 @@ class PebbleSession(
         }
         // A process that started while the watchapp was already open never heard it open; the watch's
         // periodic nudge reaches us here instead.
-        if (!open) opened()
+        val hello = data.containsKey(Keys.HELLO)
+        if (!open) {
+            open = true
+            host.setLive(true)
+            watchMap.opened()
+            if (!hello) scope.launch { send(host.settings.value.toWatch()) }
+        }
         data[Keys.ZOOM]?.let {
             watchMap.setView(
                 it.asInt(), data[Keys.SCROLL_X]!!.asInt(), data[Keys.SCROLL_Y]!!.asInt(),
@@ -87,9 +94,11 @@ class PebbleSession(
         if (data.containsKey(Keys.BOOKMARK)) host.bookmark(Clock.System.now().toEpochMilliseconds(), "")
         if (data.containsKey(Keys.LAP_PRESSED)) host.lap(Clock.System.now().toEpochMilliseconds())
         data[Keys.WATCH_HR]?.let { host.heartRate(it.asInt()) }
+        // Single-event messages don't carry RUN_AT, QUEUED or READY, so they never indicate out-of-step state.
+        if (data.containsKey(Keys.BOOKMARK) || data.containsKey(Keys.LAP_PRESSED) ||
+            data.containsKey(Keys.WATCH_HR) || data.containsKey(Keys.STORAGE)) return true
         val watchRun = data[Keys.RUN_AT]?.let { it.asInt().toLong() * 1000 }
         val queued = (data[Keys.QUEUED]?.asInt() ?: 0) > 0
-        val hello = data.containsKey(Keys.HELLO)
         // A run under way on the watch is joined below rather than stopped.
         if (hello) scope.launch { syncWatch(sendState = !queued && watchRun == null) }
         data[Keys.WORKOUT]?.let { return receiveWorkoutPiece((it as Value.Bytes).value) }

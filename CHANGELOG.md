@@ -1,5 +1,10 @@
 # Changelog
 
+## release-0.3.16 (2026-12-28)
+
+- Fix Pebble reconnect race that sent run-started ahead of a queued watch stop, and stop watch events (HR, lap, bookmark) from triggering spurious state syncs
+- Reconcile saved workout timer rounds and laps when a stopped watch copy arrives after the phone already stopped
+
 ## release-0.3.15 (2026-12-27)
 
 - Setup checks app-level notifications, background battery restrictions, and Bluetooth when a Pebble or chest strap is enabled, and opens Android settings if a permission was permanently denied
