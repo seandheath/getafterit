@@ -22,7 +22,9 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarHost
 import kotlinx.io.files.SystemFileSystem
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.CancellationException
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.draw.drawWithContent
@@ -187,7 +189,7 @@ fun ActivityScreen(
     onBack: () -> Unit,
     onShare: () -> Unit,
     /** Offers the picture of the activity that [ShareCard] draws. */
-    onShareImages: (List<Pair<String, ImageBitmap>>) -> Unit,
+    onShareImage: (ActivityDetail?) -> Unit,
     onSaveAsRoute: () -> Unit,
     onRename: (String) -> Unit,
     /** Records it as another activity of the same kind, by id. */
@@ -225,14 +227,10 @@ fun ActivityScreen(
     var editingNotes by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     BackHandler(onBack = onBack)
-    val sameKind = settings.activities.filter { it.kind == settings.kindOf(run.activity) }
     var shownRun by remember(run.file) { mutableStateOf<SkiRun?>(null) }
     val workout = settings.isWorkout(run.activity)
     val ski = settings.isSki(run.activity)
     val rate: (Int?) -> String = { p -> formatPace(p, miles) }
-    var choosing by remember { mutableStateOf(false) }  // which picture to share
-    var sharing by remember { mutableStateOf(emptyList<ShareKind>()) }
-    var cardMap by remember { mutableStateOf<MapPicture?>(null) }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
@@ -241,58 +239,24 @@ fun ActivityScreen(
                 title = {},
                 navigationIcon = { IconButton(onClick = onBack) { Icon(painterResource(Res.drawable.ic_arrow_back), "Back") } },
                 actions = {
-                    OverflowMenu("More", buildList {
-                        add("Share GPX" to onShare)
-                        detail?.let { d ->
-                            add("Share image" to {
-                                scope.launch {
-                                    cardMap = if (workout || d.samples.none { it.point.position != null }) null else withContext(Dispatchers.IO) {
-                                        drawMapPicture(tiles, settings, d.samples, ski, if (ski) d.skiRuns else emptyList(), CARD_PX, SHARE_MAP_PX,
-                                            CARD_DENSITY, SHARE_MAP_FIT_PX)
-                                    }
-                                    choosing = true
-                                }
-                            })
-                        }
-                        if (!workout) add("Save as route" to onSaveAsRoute)
-                        add("Attach photo or file" to onAttach)
-                        add("Take photo" to onTakePhoto)
-                        if (sameKind.any { it.id != run.activity }) add("Change activity" to { changing = true })
-                    })
+                    OverflowMenu(
+                        "More",
+                        activityMenuItems(
+                            run = run,
+                            settings = settings,
+                            onShare = onShare,
+                            onShareImage = { onShareImage(detail) },
+                            onSaveAsRoute = onSaveAsRoute,
+                            onAttach = onAttach,
+                            onTakePhoto = onTakePhoto,
+                            onChangeActivity = { changing = true },
+                        ),
+                    )
                 },
             )
         },
     ) { padding ->
         Column(Modifier.padding(padding).verticalScroll(rememberScrollState())) {
-            val shared = detail
-            val positioned = shared?.samples?.filter { it.point.position != null }.orEmpty()
-            val ends = positioned.firstOrNull()?.let { it.point to positioned.last().point }
-            val sources = mapSources(settings, ski, pistes)
-            if (choosing && shared != null) {
-                ShareDialog(shareKinds(shared), onDismiss = { choosing = false }, onShare = { choosing = false; sharing = it }) { kind ->
-                    ShareCard(kind, run, shared, settings, miles, cardMap, ends, sources)
-                }
-            }
-            val kinds = sharing
-            if (kinds.isNotEmpty() && shared != null) {
-                // Each drawn into a layer at its own size, never on screen, then captured once a frame has drawn it.
-                val layers = kinds.map { kind ->
-                    val layer = rememberGraphicsLayer()
-                    Box(Modifier
-                        .layout { m, _ -> m.measure(Constraints.fixed(CARD_PX, CARD_PX)).let { p -> layout(0, 0) { p.place(0, 0) } } }
-                        .drawWithContent { layer.record { this@drawWithContent.drawContent() } }) {
-                        CompositionLocalProvider(LocalDensity provides Density(CARD_DENSITY)) {
-                            ShareCard(kind, run, shared, settings, miles, cardMap, ends, sources)
-                        }
-                    }
-                    kind.label to layer
-                }
-                LaunchedEffect(kinds) {
-                    withFrameNanos {}
-                    onShareImages(layers.map { (name, layer) -> name to layer.toImageBitmap() })
-                    sharing = emptyList()
-                }
-            }
             val splitM = if (miles) METERS_PER_MILE else 1000.0
             // A workout records where it was done, so its map is that spot; one recorded on the watch
             // alone has no position, and no map.
@@ -425,13 +389,7 @@ fun ActivityScreen(
             }
         }
     }
-    if (changing) {
-        ChoiceDialog("Activity", sameKind.map { it.name }, sameKind.indexOfFirst { it.id == run.activity },
-            onDismiss = { changing = false }) {
-            onChangeActivity(sameKind[it].name)
-            changing = false
-        }
-    }
+    if (changing) ChangeActivityDialog(run, settings, onDismiss = { changing = false }, onChange = onChangeActivity)
     editing?.let { b ->
         NoteDialog("Bookmark note", b.bookmark.note, onDismiss = { editing = null }) { note ->
             editing = null
@@ -766,6 +724,7 @@ private fun ShareCharts(run: RunSummary, d: ActivityDetail, stats: List<SummaryS
     }
     val samples = d.samples
     val xs = samples.map { (it.point.timeMs - samples.first().point.timeMs).toDouble() }
+    val laps = lapMarkers(samples, d.lapTimes, overTime = true, timeScale = 1.0)
     val charts = buildList {
         if (!workout) {
             val pace = samples.map { it.paceSKm?.toDouble()?.takeIf { p -> p > 0 } }
@@ -777,7 +736,7 @@ private fun ShareCharts(run: RunSummary, d: ActivityDetail, stats: List<SummaryS
         add(ShareSeries("Heart rate", Res.drawable.ic_favorite, samples.map { it.point.hr?.toDouble() }, run.avgHr?.toDouble()) { "${it.roundToInt()} bpm" })
     }.filter { c -> c.ys.any { it != null } }
     for (c in charts) {
-        ShareChart(c, xs, invert = c.title == "Pace", if (c.title == "Heart rate") Color(0xFFFF5252) else accent, times = c == charts.last(),
+        ShareChart(c, xs, laps, invert = c.title == "Pace", if (c.title == "Heart rate") Color(0xFFFF5252) else accent, times = c == charts.last(),
             Modifier.weight(1f).padding(top = 10.dp))
     }
 }
@@ -791,7 +750,7 @@ private class ShareSeries(val title: String, val icon: DrawableResource, val ys:
  * at the top, where the peak is the lowest.
  */
 @Composable
-private fun ShareChart(series: ShareSeries, xs: List<Double>, invert: Boolean, color: Color, times: Boolean, modifier: Modifier) = Column(modifier) {
+private fun ShareChart(series: ShareSeries, xs: List<Double>, laps: List<Pair<Double, Int>>, invert: Boolean, color: Color, times: Boolean, modifier: Modifier) = Column(modifier) {
     val ys = series.ys
     val format = series.format
     val values = ys.filterNotNull().sorted()
@@ -812,6 +771,8 @@ private fun ShareChart(series: ShareSeries, xs: List<Double>, invert: Boolean, c
     val marks = roundMarks(span, MINUTE_STEPS.map { it * 60_000.0 })
     val markStyle = TextStyle(fontSize = 9.sp, color = Color.White.copy(alpha = 0.45f))
     val markTexts = if (times) marks.map { measurer.measure(formatDuration((it / 1000).toLong()), markStyle) } else emptyList()
+    val lapStyle = TextStyle(fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.White.copy(alpha = 0.75f))
+    val lapTexts = laps.map { (x, n) -> x to measurer.measure("$n", lapStyle) }
     Canvas(Modifier.fillMaxWidth().weight(1f).padding(top = 4.dp)) {
         val range = (high - low).takeIf { it > 0 } ?: 1.0
         // The peak is always at the top, so the line starts below room for its label; the times go under it.
@@ -822,7 +783,9 @@ private fun ShareChart(series: ShareSeries, xs: List<Double>, invert: Boolean, c
             return top + (bottom - top) * (if (invert) f else 1 - f)
         }
         fun x(i: Int) = (xs[i] / span * size.width).toFloat()
+        val lapCanvas = lapTexts.map { (lx, label) -> (lx / span * size.width).toFloat() to label }
         drawMarks(marks.map { (it / span * size.width).toFloat() }, markTexts, top, bottom, Color.White.copy(alpha = 0.08f))
+        drawLapLines(lapCanvas.map { it.first }, top, bottom, Color.White.copy(alpha = 0.3f))
         val line = Path()
         var started = false
         for (i in xs.indices) {
@@ -838,6 +801,7 @@ private fun ShareChart(series: ShareSeries, xs: List<Double>, invert: Boolean, c
         }
         drawPath(area, Brush.verticalGradient(listOf(color.copy(alpha = 0.45f), color.copy(alpha = 0.05f))))
         drawPath(line, color, style = Stroke(2.dp.toPx()))
+        drawLapLabels(lapCanvas, top, CARD_BG)
         drawAverageAndPeak(series.average?.let(::y), averageText, Color.White.copy(alpha = 0.7f), CARD_BG, Offset(x(peakIndex), y(ys[peakIndex]!!)),
             peakText, Color.White)
     }
@@ -851,6 +815,20 @@ private fun roundMarks(span: Double, steps: List<Double>): List<Double> {
     return generateSequence(step) { it + step }.takeWhile { it < span }.toList()
 }
 
+/** Where each lap or round starts on a chart's x axis, paired with its 1-based number; empty without laps in range. */
+internal fun lapMarkers(samples: List<Sample>, lapTimes: List<Long>, overTime: Boolean, timeScale: Double = 1000.0): List<Pair<Double, Int>> {
+    if (lapTimes.isEmpty() || samples.isEmpty()) return emptyList()
+    val t0 = samples.first().point.timeMs
+    val tEnd = samples.last().point.timeMs
+    val boundaries = lapTimes.mapIndexedNotNull { i, t ->
+        if (t <= t0 || t > tEnd) return@mapIndexedNotNull null
+        val x = if (overTime) (t - t0) / timeScale else samples.firstOrNull { it.point.timeMs >= t }?.distM ?: return@mapIndexedNotNull null
+        x to (i + 2)
+    }
+    if (boundaries.isEmpty()) return emptyList()
+    return listOf((if (overTime) 0.0 else samples.first().distM) to 1) + boundaries
+}
+
 /** Where [ys] peaks: its highest, or with [invert] its lowest. */
 private fun peakIndex(ys: List<Double?>, invert: Boolean): Int =
     ys.indices.filter { ys[it] != null }.let { i -> if (invert) i.minBy { ys[it]!! } else i.maxBy { ys[it]!! } }
@@ -860,6 +838,32 @@ private fun DrawScope.drawMarks(xs: List<Float>, labels: List<TextLayoutResult>,
     for ((i, x) in xs.withIndex()) {
         drawLine(color, Offset(x, top), Offset(x, bottom), 1.dp.toPx())
         labels.getOrNull(i)?.let { drawText(it, topLeft = Offset(x - it.size.width / 2, bottom + 2.dp.toPx())) }
+    }
+}
+
+/** Dashed vertical lines marking lap or round boundaries after the start. */
+private fun DrawScope.drawLapLines(xs: List<Float>, top: Float, bottom: Float, color: Color) {
+    val dash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
+    for (x in xs) {
+        if (x > 0f) drawLine(color, Offset(x, top), Offset(x, bottom), 1.dp.toPx(), pathEffect = dash)
+    }
+}
+
+/** Numbered lap or round badges along the top of the plot, skipping any that would overlap the previous badge. */
+private fun DrawScope.drawLapLabels(laps: List<Pair<Float, TextLayoutResult>>, top: Float, background: Color) {
+    val padX = 2.dp.toPx()
+    val padY = 1.dp.toPx()
+    val gap = 2.dp.toPx()
+    val y = top + 2.dp.toPx()
+    var lastRight = Float.NEGATIVE_INFINITY
+    for ((x, label) in laps) {
+        val labelX = (x + padX).coerceIn(0f, (size.width - label.size.width - padX).coerceAtLeast(0f))
+        val pillLeft = (labelX - padX).coerceAtLeast(0f)
+        if (pillLeft < lastRight + gap) continue
+        val pillW = label.size.width + 2 * padX
+        drawRoundRect(background.copy(alpha = 0.75f), Offset(pillLeft, y - padY), Size(pillW, label.size.height + 2 * padY), CornerRadius(padX))
+        drawText(label, topLeft = Offset(labelX, y))
+        lastRight = pillLeft + pillW
     }
 }
 
@@ -932,11 +936,12 @@ private fun Charts(
     val pace = samples.map { it.paceSKm?.toDouble() }
     val hr = samples.map { it.point.hr?.toDouble() }
     val marks = d.bookmarks.map { d.samples.indexOf(it.at) - shown.first }.filter { it in samples.indices }
+    val laps = if (run != null) emptyList() else lapMarkers(samples, d.lapTimes, overTime, timeScale = 1000.0)
     val at = cursor?.minus(shown.first)?.takeIf { it in samples.indices }
     val moveTo = { i: Int -> onCursor(i + shown.first) }
     if (skiRun != null) Text("Run ${skiRun + 1}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 16.dp, top = 8.dp))
     if (!workout && ele.any { it != null }) {
-        Chart("Elevation", xs, ele, ele.filterNotNull().average(), xLabel, grid, { formatElevation(it.roundToLong(), miles) },
+        Chart("Elevation", xs, ele, ele.filterNotNull().average(), xLabel, grid, laps, { formatElevation(it.roundToLong(), miles) },
             MaterialTheme.colorScheme.tertiary, invert = false, marks, at, moveTo)
     }
     if (!workout && pace.any { it != null }) {
@@ -947,15 +952,15 @@ private fun Charts(
         val onSwitch = { speed = !speed }
         if (speed && hasSpeed) {
             // A pace that rounds to 0 s/km is a GPS jump, too fast to have a speed.
-            Chart("Speed", xs, speeds, avgSpeed, xLabel, grid, { formatSpeedMps(it, miles) }, MaterialTheme.colorScheme.primary,
+            Chart("Speed", xs, speeds, avgSpeed, xLabel, grid, laps, { formatSpeedMps(it, miles) }, MaterialTheme.colorScheme.primary,
                 invert = false, marks, at, moveTo, "Show pace" to onSwitch)
         } else {
-            Chart("Pace", xs, pace, avgSpeed?.let { 1000 / it }, xLabel, grid, { rate(it.roundToInt()) }, MaterialTheme.colorScheme.primary,
+            Chart("Pace", xs, pace, avgSpeed?.let { 1000 / it }, xLabel, grid, laps, { rate(it.roundToInt()) }, MaterialTheme.colorScheme.primary,
                 invert = true, marks, at, moveTo, if (hasSpeed) "Show speed" to onSwitch else null)
         }
     }
     if (hr.any { it != null }) {
-        Chart("Heart rate", xs, hr, if (run == null) summary.avgHr?.toDouble() else hr.filterNotNull().average(), xLabel, grid, { "${it.roundToInt()} bpm" }, MaterialTheme.colorScheme.error,
+        Chart("Heart rate", xs, hr, if (run == null) summary.avgHr?.toDouble() else hr.filterNotNull().average(), xLabel, grid, laps, { "${it.roundToInt()} bpm" }, MaterialTheme.colorScheme.error,
             invert = false, marks, at, moveTo)
     }
 }
@@ -963,7 +968,7 @@ private fun Charts(
 /** One chart: a dashed line at [average], its peak labelled, and faint lines at the [grid] points along the x axis. */
 @Composable
 private fun Chart(
-    title: String, xs: List<Double>, ys: List<Double?>, average: Double?, xLabel: (Double) -> String, grid: List<Double>, format: (Double) -> String,
+    title: String, xs: List<Double>, ys: List<Double?>, average: Double?, xLabel: (Double) -> String, grid: List<Double>, laps: List<Pair<Double, Int>>, format: (Double) -> String,
     color: Color, invert: Boolean, marks: List<Int>, cursor: Int?, onCursor: (Int) -> Unit,  // marks: bookmarks' sample indexes
     switch: Pair<String, () -> Unit>? = null,  // a tap on the title switches to another view, which the pair names
 ) {
@@ -1001,6 +1006,8 @@ private fun Chart(
         val averageText = average?.let { measurer.measure(format(it), MaterialTheme.typography.labelSmall.copy(color = muted)) }
         val background = MaterialTheme.colorScheme.background
         val gridTexts = grid.map { measurer.measure(xLabel(it), gridStyle) }
+        val lapStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, color = muted)
+        val lapTexts = laps.map { (x, n) -> x to measurer.measure("$n", lapStyle) }
         Canvas(
             Modifier.fillMaxWidth().height(140.dp).padding(vertical = 8.dp)
                 .pointerInput(xs) { detectTapGestures { onCursor(nearest(it.x, size.width)) } }
@@ -1017,7 +1024,9 @@ private fun Chart(
                 val f = ((v.coerceIn(bottom, top) - bottom) / range).toFloat()
                 return plotTop + (plotBottom - plotTop) * (if (invert) f else 1 - f)
             }
+            val lapCanvas = lapTexts.map { (lx, label) -> (lx / xMax * size.width).toFloat() to label }
             drawMarks(grid.map { (it / xMax * size.width).toFloat() }, gridTexts, plotTop, plotBottom, axis.copy(alpha = 0.5f))
+            drawLapLines(lapCanvas.map { it.first }, plotTop, plotBottom, muted.copy(alpha = 0.45f))
             drawLine(axis, Offset(0f, plotBottom), Offset(size.width, plotBottom))
             val path = Path()
             var drawing = false
@@ -1033,6 +1042,7 @@ private fun Chart(
                 drawing = true
             }
             drawPath(path, color, style = Stroke(width = 2.dp.toPx()))
+            drawLapLabels(lapCanvas, plotTop, background)
             drawAverageAndPeak(average?.let(::y), averageText, muted, background, Offset((xs[peakIndex] / xMax * size.width).toFloat(), y(ys[peakIndex]!!)),
                 peakText, cursorColor)
             for (i in marks) {
@@ -1485,6 +1495,111 @@ internal fun fitZoom(samples: List<Sample>, width: Int, height: Int): Int? {
     } ?: 2
 }
 
+
+private fun sameKindActivities(settings: Settings, activity: String) =
+    settings.activities.filter { it.kind == settings.kindOf(activity) }
+
+/** The overflow menu actions for [run], shared by the Activity and History screens. */
+internal fun activityMenuItems(
+    run: RunSummary,
+    settings: Settings,
+    onShare: () -> Unit,
+    onShareImage: () -> Unit,
+    onSaveAsRoute: () -> Unit,
+    onAttach: () -> Unit,
+    onTakePhoto: () -> Unit,
+    onChangeActivity: () -> Unit,
+    onDelete: (() -> Unit)? = null,
+): List<Pair<String, () -> Unit>> = buildList {
+    add("Share GPX" to onShare)
+    add("Share image" to onShareImage)
+    if (!settings.isWorkout(run.activity)) add("Save as route" to onSaveAsRoute)
+    add("Attach photo or file" to onAttach)
+    add("Take photo" to onTakePhoto)
+    if (sameKindActivities(settings, run.activity).any { it.id != run.activity }) add("Change activity" to onChangeActivity)
+    if (onDelete != null) add("Delete" to onDelete)
+}
+
+/** Loads [detail] if needed, lets the user pick share cards for [run], renders them offscreen, and delivers them to [onShare]. */
+@Composable
+internal fun ShareImages(
+    run: RunSummary,
+    detail: ActivityDetail?,
+    load: suspend () -> ActivityDetail,
+    miles: Boolean,
+    settings: Settings,
+    tiles: TileStore,
+    pistes: PisteMap,
+    onShare: (List<Pair<String, ImageBitmap>>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope { Alerts.handler }
+    var loaded by remember(run.file) { mutableStateOf<Pair<ActivityDetail, MapPicture?>?>(null) }
+    var choosing by remember(run.file) { mutableStateOf(false) }
+    var sharing by remember(run.file) { mutableStateOf(emptyList<ShareKind>()) }
+    val workout = settings.isWorkout(run.activity)
+    val ski = settings.isSki(run.activity)
+
+    DisposableEffect(run.file) {
+        val job = scope.launch {
+            try {
+                val d = detail ?: load()
+                val map = if (!workout && d.samples.any { it.point.position != null }) withContext(Dispatchers.IO) {
+                    drawMapPicture(tiles, settings, d.samples, ski, if (ski) d.skiRuns else emptyList(), CARD_PX, SHARE_MAP_PX,
+                        CARD_DENSITY, SHARE_MAP_FIT_PX)
+                } else null
+                loaded = d to map
+                choosing = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                onDismiss()
+                throw t
+            }
+        }
+        onDispose { job.cancel() }
+    }
+
+    val (shared, cardMap) = loaded ?: return
+    val positioned = shared.samples.filter { it.point.position != null }
+    val ends = positioned.firstOrNull()?.let { it.point to positioned.last().point }
+    val sources = mapSources(settings, ski, pistes)
+    if (choosing) {
+        ShareDialog(shareKinds(shared), onDismiss = onDismiss, onShare = { choosing = false; sharing = it }) { kind ->
+            ShareCard(kind, run, shared, settings, miles, cardMap, ends, sources)
+        }
+    }
+    val kinds = sharing
+    if (kinds.isNotEmpty()) {
+        // Each drawn into a layer at its own size, never on screen, then captured once a frame has drawn it.
+        val layers = kinds.map { kind ->
+            val layer = rememberGraphicsLayer()
+            Box(Modifier
+                .layout { m, _ -> m.measure(Constraints.fixed(CARD_PX, CARD_PX)).let { p -> layout(0, 0) { p.place(0, 0) } } }
+                .drawWithContent { layer.record { this@drawWithContent.drawContent() } }) {
+                CompositionLocalProvider(LocalDensity provides Density(CARD_DENSITY)) {
+                    ShareCard(kind, run, shared, settings, miles, cardMap, ends, sources)
+                }
+            }
+            kind.label to layer
+        }
+        LaunchedEffect(kinds) {
+            withFrameNanos {}
+            onShare(layers.map { (name, layer) -> name to layer.toImageBitmap() })
+            onDismiss()
+        }
+    }
+}
+
+/** Lets the user switch [run] to another activity of the same kind. */
+@Composable
+internal fun ChangeActivityDialog(run: RunSummary, settings: Settings, onDismiss: () -> Unit, onChange: (String) -> Unit) {
+    val sameKind = sameKindActivities(settings, run.activity)
+    ChoiceDialog("Activity", sameKind.map { it.name }, sameKind.indexOfFirst { it.id == run.activity }, onDismiss = onDismiss) {
+        onChange(sameKind[it].name)
+        onDismiss()
+    }
+}
 
 /** Asks before [run] is deleted; either button closes it. */
 @Composable

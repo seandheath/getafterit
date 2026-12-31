@@ -1,5 +1,10 @@
 # Changelog
 
+## release-0.3.17 (2026-12-31)
+
+- Give the History list three-dot menu all actions from the Activity screen menu (Share image, Take photo, and Change activity, alongside Share GPX, Save as route, Attach photo or file, and Delete)
+- Show numbered vertical lap and round indicator lines on activity and share charts
+
 ## release-0.3.16 (2026-12-28)
 
 - Fix Pebble reconnect race that sent run-started ahead of a queued watch stop, and stop watch events (HR, lap, bookmark) from triggering spurious state syncs

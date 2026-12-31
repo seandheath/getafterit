@@ -158,8 +158,8 @@ class Shots {
                 summary("Evening walk", "Walk", now - 180_000_000, timeMs = 3_120_000, distM = 4_120.0, avgHr = null, outline = loop(0.5, 1.0)),
                 summary("Hill repeats", "Run", now - 270_000_000, timeMs = 3_305_000, distM = 9_870.0, avgHr = 163, gainM = 312.0, outline = loop(1.0, 0.2)),
             ),
-            miles = settings.miles, settings = settings, importProblems = null, onImportFolder = {}, onShareRun = {}, onAttach = {},
-            onSaveAsRoute = {}, onDelete = {}, onOpen = {}, mapPicture = { null },
+            miles = settings.miles, settings = settings, importProblems = null, onImportFolder = {}, onShareRun = {}, onShareImage = {},
+            onAttach = {}, onTakePhoto = {}, onSaveAsRoute = {}, onChangeActivity = { _, _ -> }, onDelete = {}, onOpen = {}, mapPicture = { null },
         )
     }
 
@@ -191,7 +191,7 @@ class Shots {
                 run = run, area = null, records = emptyList(), miles = settings.miles, settings = shown, tiles = tiles, pistes = pistes,
                 load = { analyze(Track(run.title, id, listOf(points)), METERS_PER_MILE, run.zoneStarts, PaceFilter.STOPPED_MPS) },
                 mapPicture = { drawMapPicture(tiles, shown, analyze(Track(run.title, id, listOf(points)), METERS_PER_MILE, run.zoneStarts, PaceFilter.STOPPED_MPS).samples, false, emptyList())?.let { imageOf(it.argb, MAP_PX_W, MAP_PX_H) } },
-                onBack = {}, onShare = {}, onShareImages = {}, onSaveAsRoute = {}, onRename = {}, onChangeActivity = {}, onBookmarks = {},
+                onBack = {}, onShare = {}, onShareImage = {}, onSaveAsRoute = {}, onRename = {}, onChangeActivity = {}, onBookmarks = {},
                 onNotes = {}, onLaps = {}, onRpe = {}, askDistance = false, onDistance = {}, onNoDistance = {}, onDelete = {},
                 attachments = emptyList(), cover = null, onAttach = {}, onTakePhoto = {}, onOpenAttachment = {}, onDetach = {}, onSetCover = {},
                 snackbar = SnackbarHostState(),

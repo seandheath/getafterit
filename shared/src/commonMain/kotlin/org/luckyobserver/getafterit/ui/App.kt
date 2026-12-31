@@ -24,11 +24,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.Alignment
@@ -41,6 +44,8 @@ import org.luckyobserver.getafterit.resources.ic_add
 import org.luckyobserver.getafterit.resources.ic_logo
 import org.luckyobserver.getafterit.resources.ic_settings
 import kotlin.time.Clock
+import org.luckyobserver.getafterit.metrics.ActivityDetail
+import org.luckyobserver.getafterit.metrics.RunSummary
 import org.luckyobserver.getafterit.metrics.recordsSet
 import org.luckyobserver.getafterit.metrics.skiAreaDays
 
@@ -94,6 +99,13 @@ private fun AppContent(state: AppState) {
     }
     val miles = settings.miles
     val uris = LocalUriHandler.current
+    var shareTarget by remember { mutableStateOf<Pair<RunSummary, ActivityDetail?>?>(null) }
+    LaunchedEffect(state.openRun?.file, state.showSettings, state.tab, recording != null || ready) { shareTarget = null }
+    shareTarget?.let { (run, detail) ->
+        ShareImages(run, detail, { state.loadDetail(run) }, miles, settings, state.tiles, state.pistes, { platform.shareImages(run.title, it) }) {
+            shareTarget = null
+        }
+    }
 
     if (state.showSettings) {
         SettingsScreen(
@@ -181,7 +193,7 @@ private fun AppContent(state: AppState) {
             mapPicture = { state.mapPicture(run, COVER_PX) },
             onBack = { state.openRun = null },
             onShare = { state.shareRun(run) },
-            onShareImages = { platform.shareImages(run.title, it) },
+            onShareImage = { shareTarget = run to it },
             onSaveAsRoute = { state.saveAsRoute(run) },
             onRename = { state.renameRun(run, it) },
             onChangeActivity = { state.changeActivity(run, it) },
@@ -337,8 +349,11 @@ private fun AppContent(state: AppState) {
                 importProblems = state.jobs.importProblems,
                 onImportFolder = { platform.pick(Pick.RUN_FOLDER) },
                 onShareRun = state::shareRun,
+                onShareImage = { shareTarget = it to null },
                 onAttach = state::pickAttachments,
+                onTakePhoto = state::takePhoto,
                 onSaveAsRoute = state::saveAsRoute,
+                onChangeActivity = state::changeActivity,
                 onDelete = state::deleteRun,
                 onOpen = { state.openRun = it },
                 mapPicture = { state.mapPicture(it, THUMB_PX) },

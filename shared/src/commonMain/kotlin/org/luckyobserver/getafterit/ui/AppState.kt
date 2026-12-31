@@ -611,7 +611,7 @@ class AppState(
     fun changeActivity(run: RunSummary, activity: String) {
         scope.launch {
             withContext(Dispatchers.IO) { run.parts.forEach { runs.setActivity(it, activity) } }
-            openRun = run.copy(activity = activity)
+            if (openRun?.file == run.file) openRun = run.copy(activity = activity)
             refreshHistory()
         }
     }

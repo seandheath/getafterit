@@ -37,7 +37,7 @@ recording and shows a live map. No account and no cloud: everything stays on you
   watch keeps heart rate and fills the phone's gaps with it when they reconnect.
 - **Recording** on the phone: distance, moving time, current and average pace, and
   climb (from the barometer when the phone has one). Hold Select to pause; auto-pause when you stop
-  is set per activity. Press Select, or tap Bookmark on the phone, to bookmark a moment; hold Back,
+  is set per activity. Press Select, or tap Bookmark on the phone, to bookmark a moment; double press Back,
   or tap Lap, to start a new lap. The watch's buttons can be changed on its settings page.
 - **Heart rate** from the watch, or from a Bluetooth chest strap (e.g. Polar H10)
   connected directly to the phone.

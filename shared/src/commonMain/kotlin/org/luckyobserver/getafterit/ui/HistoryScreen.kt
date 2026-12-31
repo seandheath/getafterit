@@ -113,8 +113,11 @@ fun HistoryScreen(
     importProblems: String?,
     onImportFolder: () -> Unit,
     onShareRun: (RunSummary) -> Unit,
+    onShareImage: (RunSummary) -> Unit,
     onAttach: (RunSummary) -> Unit,
+    onTakePhoto: (RunSummary) -> Unit,
     onSaveAsRoute: (RunSummary) -> Unit,
+    onChangeActivity: (RunSummary, String) -> Unit,
     onDelete: (RunSummary) -> Unit,
     onOpen: (RunSummary) -> Unit,
     /** An activity's map picture, small, for its thumbnail; null without positions. */
@@ -145,6 +148,8 @@ fun HistoryScreen(
     }
     var deleting by remember { mutableStateOf<RunSummary?>(null) }
     deleting?.let { run -> DeleteDialog(run, onDismiss = { deleting = null }, onDelete = { onDelete(run) }) }
+    var changing by remember { mutableStateOf<RunSummary?>(null) }
+    changing?.let { run -> ChangeActivityDialog(run, settings, onDismiss = { changing = null }, onChange = { onChangeActivity(run, it) }) }
     LazyColumn(modifier) {
         item {
             OutlinedTextField(
@@ -189,12 +194,20 @@ fun HistoryScreen(
         }
         items(listed, key = { it.file }) { run ->
             RunItem(run, miles, settings, mapPicture, onClick = { onOpen(run) }) {
-                OverflowMenu("More for ${run.title}", buildList {
-                    add("Share GPX" to { onShareRun(run) })
-                    add("Attach photo or file" to { onAttach(run) })
-                    if (!settings.isWorkout(run.activity)) add("Save as route" to { onSaveAsRoute(run) })
-                    add("Delete" to { deleting = run })
-                })
+                OverflowMenu(
+                    "More for ${run.title}",
+                    activityMenuItems(
+                        run = run,
+                        settings = settings,
+                        onShare = { onShareRun(run) },
+                        onShareImage = { onShareImage(run) },
+                        onSaveAsRoute = { onSaveAsRoute(run) },
+                        onAttach = { onAttach(run) },
+                        onTakePhoto = { onTakePhoto(run) },
+                        onChangeActivity = { changing = run },
+                        onDelete = { deleting = run },
+                    ),
+                )
             }
         }
     }
