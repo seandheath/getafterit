@@ -11,7 +11,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import android.Manifest
 import android.app.ActivityManager
 import android.content.Intent
-import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -26,9 +26,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.core.app.NotificationManagerCompat
-import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
+import androidx.core.content.PermissionChecker
+import androidx.core.location.LocationManagerCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -220,7 +221,11 @@ class MainActivity : ComponentActivity(), Platform {
             ?: "Route"
 
     private fun isGranted(permission: String): Boolean =
-        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+        PermissionChecker.checkSelfPermission(this, permission) == PermissionChecker.PERMISSION_GRANTED
+
+    private fun isBlocked(permission: String): Boolean =
+        permission in permanentlyDenied ||
+            PermissionChecker.checkSelfPermission(this, permission) == PermissionChecker.PERMISSION_DENIED_APP_OP
 
     private fun openAppSettings() {
         startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
@@ -242,7 +247,7 @@ class MainActivity : ComponentActivity(), Platform {
         val settings = (application as App).settings.get()
         return buildList {
             if (!location) {
-                val blocked = Manifest.permission.ACCESS_FINE_LOCATION in permanentlyDenied
+                val blocked = isBlocked(Manifest.permission.ACCESS_FINE_LOCATION)
                 add(SetupItem(
                     "Allow location",
                     if (blocked) "Records your activities and shows where you are on the map. Turn on precise Location in app settings."
@@ -256,7 +261,7 @@ class MainActivity : ComponentActivity(), Platform {
                 })
             }
             if (!isGranted(Manifest.permission.ACCESS_BACKGROUND_LOCATION)) {
-                val blocked = Manifest.permission.ACCESS_BACKGROUND_LOCATION in permanentlyDenied
+                val blocked = isBlocked(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
                 add(SetupItem(
                     "Allow location all the time",
                     "Keeps recording while your phone is locked. Choose \"Allow all the time\".",
@@ -267,8 +272,15 @@ class MainActivity : ComponentActivity(), Platform {
                     else backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
                 })
             }
+            if (!LocationManagerCompat.isLocationEnabled(getSystemService(LocationManager::class.java))) {
+                add(SetupItem(
+                    "Turn on Location",
+                    "Recording needs the phone's Location setting turned on.",
+                    "Open setting",
+                ) { startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)) })
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !isGranted(Manifest.permission.POST_NOTIFICATIONS)) {
-                val blocked = Manifest.permission.POST_NOTIFICATIONS in permanentlyDenied
+                val blocked = isBlocked(Manifest.permission.POST_NOTIFICATIONS)
                 add(SetupItem(
                     "Allow notifications",
                     "Shows the activity you're recording in the notification shade, a tap away.",
@@ -294,7 +306,7 @@ class MainActivity : ComponentActivity(), Platform {
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && (settings.pebble || settings.strapHr) &&
                 !isGranted(Manifest.permission.BLUETOOTH_CONNECT)) {
-                val blocked = Manifest.permission.BLUETOOTH_CONNECT in permanentlyDenied
+                val blocked = isBlocked(Manifest.permission.BLUETOOTH_CONNECT)
                 val why = when {
                     settings.pebble && settings.strapHr -> "Connects to your Pebble and reads heart rate from your chest strap."
                     settings.pebble -> "Connects to your Pebble and pairs it so the watch can start activities."
@@ -399,7 +411,7 @@ class MainActivity : ComponentActivity(), Platform {
 
     override fun pairStrap() {
         if (!canUseBluetooth()) {
-            if (Manifest.permission.BLUETOOTH_CONNECT in permanentlyDenied) openAppSettings()
+            if (isBlocked(Manifest.permission.BLUETOOTH_CONNECT)) openAppSettings()
             else strapBluetoothLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
             return
         }

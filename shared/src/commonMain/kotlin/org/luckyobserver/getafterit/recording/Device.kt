@@ -26,8 +26,9 @@ interface Device {
     /** Whether the app may use location, for the GPS. */
     val canLocate: Boolean
     /**
-     * Whether location is allowed all the time. Recording needs it: a location foreground service, it may start
-     * with the app in the background (from a peripheral, or resuming after the system stopped the app).
+     * Whether recording can run in the background: location all the time, Location turned on, and background usage
+     * allowed. Recording needs it: a location foreground service, it may start with the app in the background
+     * (from a peripheral, or resuming after the system stopped the app).
      */
     val canRecord: Boolean
     /** Whether the app may connect to Bluetooth devices, for the strap. */

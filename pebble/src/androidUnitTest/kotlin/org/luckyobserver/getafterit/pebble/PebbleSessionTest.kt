@@ -184,7 +184,7 @@ class PebbleSessionTest {
         host.canRecord = false
         assertEquals(false, receive(watch(Keys.RUN_AT to one(1))))
         assertEquals(null, host.recording.value)
-        assertEquals(Value.Text("Allow location all the time for Get After It on the phone"), lastWith(Keys.ERROR)[Keys.ERROR])
+        assertEquals(Value.Text("Open Get After It on the phone to fix location or battery"), lastWith(Keys.ERROR)[Keys.ERROR])
     }
 
     @Test fun aRunTheWatchStartedAwayIsJoinedFromItsStartWhenItSaysHello() {
@@ -226,7 +226,7 @@ class PebbleSessionTest {
         val record = byteArrayOf(0, 0, 0, 0) + "RUN".encodeToByteArray() + 0 + 0
         receive(watch(Keys.WORKOUT to Value.Bytes(byteArrayOf(0, 0) + record)))
         assertEquals(false, receive(watch(Keys.WORKOUT_END to one(record.size), Keys.STOPPED to one(1))))
-        assertEquals(Value.Text("Allow location all the time for Get After It on the phone"), lastWith(Keys.ERROR)[Keys.ERROR])
+        assertEquals(Value.Text("Open Get After It on the phone to fix location or battery"), lastWith(Keys.ERROR)[Keys.ERROR])
     }
 
     @Test fun aStopFromTheWatchSavesThenTellsIt() {

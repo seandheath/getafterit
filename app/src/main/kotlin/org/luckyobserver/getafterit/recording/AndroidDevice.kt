@@ -2,9 +2,9 @@ package org.luckyobserver.getafterit.recording
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -19,6 +19,7 @@ import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import androidx.core.content.ContextCompat
+import androidx.core.content.PermissionChecker
 import androidx.core.location.LocationManagerCompat
 import org.luckyobserver.getafterit.course.LatLon
 import org.luckyobserver.getafterit.hr.HeartRateStrap
@@ -32,15 +33,21 @@ class AndroidDevice(private val context: Context) : Device {
 
     override fun elapsedMs() = SystemClock.elapsedRealtime()
 
-    private fun granted(permission: String) = ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+    private val activityManager = context.getSystemService(ActivityManager::class.java)
+    private val locationManager = context.getSystemService(LocationManager::class.java)
+
+    private fun granted(permission: String) =
+        PermissionChecker.checkSelfPermission(context, permission) == PermissionChecker.PERMISSION_GRANTED
 
     override val canLocate get() = granted(Manifest.permission.ACCESS_FINE_LOCATION)
 
-    override val canRecord get() = canLocate && granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+    override val canRecord get() = canLocate &&
+        granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION) &&
+        LocationManagerCompat.isLocationEnabled(locationManager) &&
+        (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !activityManager.isBackgroundRestricted)
 
     override val canUseBluetooth get() = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || granted(Manifest.permission.BLUETOOTH_CONNECT)
 
-    private val locationManager = context.getSystemService(LocationManager::class.java)
     private var gpsListener: LocationListener? = null
 
     override fun startGps(onFix: (GpsFix) -> Unit) {

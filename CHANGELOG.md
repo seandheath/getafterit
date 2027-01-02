@@ -1,5 +1,10 @@
 # Changelog
 
+## release-0.3.18 (2027-01-01)
+
+- Guard recording start against disabled device Location, AppOps denials, and restricted background battery usage to prevent location foreground service crashes on Android 14+ / GrapheneOS
+- Prompt to turn on Location (and open app settings for AppOps-denied permissions) on the setup screen
+
 ## release-0.3.17 (2026-12-31)
 
 - Give the History list three-dot menu all actions from the Activity screen menu (Share image, Take photo, and Change activity, alongside Share GPX, Save as route, Attach photo or file, and Delete)

@@ -225,7 +225,7 @@ class PebbleSession(
     }
 }
 
-private const val CANT_RECORD = "Allow location all the time for Get After It on the phone"
+private const val CANT_RECORD = "Open Get After It on the phone to fix location or battery"
 private const val NOT_PAIRED = "Pair the watch in Get After It's Pebble settings on the phone"
 
 /**

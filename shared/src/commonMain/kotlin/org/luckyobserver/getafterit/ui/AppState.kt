@@ -798,7 +798,9 @@ class AppState(
     /** Starts the run, and tells the peripherals, which show it. */
     fun start() {
         if (!tracker.start()) {
-            scope.launch { snackbar.showSnackbar("Allow location all the time for Get After It to record.") }
+            tracker.setReady(false)
+            permissionsChanged()
+            scope.launch { snackbar.showSnackbar("Turn on Location and allow location all the time and background usage to record.") }
             return
         }
         peripherals.forEach { it.started() }
